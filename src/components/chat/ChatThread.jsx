@@ -12,6 +12,7 @@ import { useChats } from '../../hooks/chatsContext'
 import { useIsVisible } from '../../hooks/useVisibility'
 import { markConversationRead } from '../../lib/api/chats'
 import { quoteSummary } from '../../lib/format'
+import { summarizeReactions } from '../../lib/reactions'
 
 /** The open conversation. Remounted (via key) per conversation so all state resets cleanly. */
 export default function ChatThread({ conversationId, meId, friend }) {
@@ -19,7 +20,7 @@ export default function ChatThread({ conversationId, meId, friend }) {
   const visible = useIsVisible()
   const m = useMessages(conversationId, meId)
   const toast = useToast()
-  const [actionsId, setActionsId] = useState(null) // message whose options dialog is open
+  const [actions, setActions] = useState(null) // { id, view }: message whose sheet is open, and on which view
   const [editingId, setEditingId] = useState(null)
   const [replyId, setReplyId] = useState(null) // message the next one sent will reply to
   const [pickedImage, setPickedImage] = useState(null)
@@ -44,7 +45,7 @@ export default function ChatThread({ conversationId, meId, friend }) {
     return () => clearTimeout(t)
   }, [needsRead, lastIncomingId, conversationId, markReadLocal])
 
-  const actionsMessage = actionsId ? m.messages.find((x) => x.id === actionsId) : null
+  const actionsMessage = actions ? m.messages.find((x) => x.id === actions.id) : null
   const editingMessage = editingId ? m.messages.find((x) => x.id === editingId) : null
   const editing = editingMessage && !editingMessage.deleted_at ? { id: editingMessage.id, content: editingMessage.content } : null
   // Gone from the list (e.g. deleted for me in another tab) = nothing left to reply to.
@@ -63,6 +64,14 @@ export default function ChatThread({ conversationId, meId, friend }) {
   const saveEdit = (id, text) => {
     setEditingId(null)
     m.editMessage(id, text).catch((e) => toast.show(e.message))
+  }
+  const react = (id, emoji) => m.react(id, emoji).catch((e) => toast.show(e.message))
+  const copy = (id) => {
+    const text = m.messages.find((x) => x.id === id)?.content
+    if (!text) return
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(() => toast.show('Copied', 'success'), () => toast.show("Couldn't copy the message."))
   }
   const removeForEveryone = (id) => m.deleteMessage(id).catch((e) => toast.show(e.message))
   // The chat-list preview/unread count may have been showing the message we just removed.
@@ -101,8 +110,10 @@ export default function ChatThread({ conversationId, meId, friend }) {
         onRetry={m.retry}
         onDiscard={m.discard}
         onOpenImage={setLightbox}
-        onOpenActions={setActionsId}
+        onOpenActions={(id) => setActions({ id, view: 'menu' })}
         onReply={startReply}
+        reactions={m.reactions}
+        onOpenReactions={(id) => setActions({ id, view: 'reactions' })}
       />
       <Composer
         key={editing ? `edit-${editing.id}` : 'compose'}
@@ -138,12 +149,16 @@ export default function ChatThread({ conversationId, meId, friend }) {
 
       {actionsMessage && (
         <MessageActionsDialog
-          key={actionsMessage.id}
+          key={`${actionsMessage.id}-${actions.view}`}
           message={actionsMessage}
           meId={meId}
           friendName={friend.name}
-          onClose={() => setActionsId(null)}
+          reactions={summarizeReactions(m.reactions?.get(actionsMessage.id), { meId, friendName: friend.name })}
+          initialView={actions.view}
+          onClose={() => setActions(null)}
+          onReact={react}
           onReply={startReply}
+          onCopy={copy}
           onEdit={startEdit}
           onDeleteForEveryone={removeForEveryone}
           onDeleteForMe={removeForMe}

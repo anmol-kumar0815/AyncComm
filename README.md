@@ -22,7 +22,8 @@ Then, once per Supabase project, in **Dashboard -> SQL Editor** run, in order:
 5. `migrations/005_delete_for_me.sql`
 6. `migrations/006_password_signup.sql`
 7. `migrations/007_replies.sql`
-8. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
+8. `migrations/008_reactions.sql`
+9. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
 
 (Details and what each file does: [`migrations/README.md`](migrations/README.md). They are idempotent and
 upgrade an existing project in place.)
@@ -103,6 +104,14 @@ builds for real and fails if any seeded credential appears in the production bun
   *as it is now*: an edit shows through, and if the original is deleted for everyone the quote reads "This message was
   deleted". The reply only stores a pointer to the original, never a copy of its text. If you deleted the original *for
   you*, its quotes read "Message unavailable".
+- **React:** on a phone, **long-press a message** (yours or theirs); on a computer, hover it and click the smiley.
+  The sheet that opens has 👍 ❤️ 😂 😮 😢 🙏 on top and **+** for any emoji. One reaction each: pick another to
+  change it, pick the same one again to take it off. Reactions show in a small pill under the bubble (with a count
+  when you both reacted); tap it to see who reacted with what, and tap yours there to remove it. They appear live
+  on the other person's screen. Deleting a message for everyone removes its reactions. The chat list doesn't
+  announce reactions (yet).
+- **Long-press** opens the same sheet as the arrow (React, Reply, **Copy**, Message info, Edit, Delete). As in WhatsApp,
+  holding a message on a phone no longer selects its text; use **Copy** instead.
 - **Status line** under the name: `typing…`, `online`, or `last seen today at 2:05 PM`. A green dot marks online friends.
 
 ### App lock (optional)
@@ -140,7 +149,7 @@ Voice notes need **HTTPS** (browsers only expose the microphone on secure origin
 
 Supabase is the backend only; the built app (`dist/`) goes on any static host.
 
-1. **New Supabase project for production** (keep dev separate). SQL Editor: run `migrations/001`-`007` in order. **Do not run `seed.sql`.**
+1. **New Supabase project for production** (keep dev separate). SQL Editor: run `migrations/001`-`008` in order. **Do not run `seed.sql`.**
 2. **Authentication -> Sign In / Providers -> Email:** **Enable Email provider ON**, Confirm email **OFF**, minimum password length **8**. (No SMTP or email provider is needed.)
 3. **Host the frontend** (Vercel / Netlify / Cloudflare Pages): build command `npm run build`, output directory `dist`, environment variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from the *production* project (Project Settings -> API). Never set `service_role` anywhere in the frontend, and don't set any `VITE_DEV_*` variables.
 4. Open the live URL and run the manual QA checklist below.
@@ -153,7 +162,7 @@ select tablename, rowsecurity from pg_tables where schemaname = 'public' order b
 
 ## Tests
 
-`npm test` runs ~460 tests in a few seconds, with no network or database:
+`npm test` runs ~530 tests in a few seconds, with no network or database:
 
 | What | How |
 | --- | --- |
@@ -185,6 +194,8 @@ Storage). Use the checklist below after setting up a project.
 - [ ] Delete for me (yours and theirs): gone for you, still there for the other person; reload and a second tab of the same account agree; the chat-list preview and unread badge don't show it.
 - [ ] Reply on a phone (iPhone Safari **and** Android Chrome): swiping a message right reveals the arrow and opens the reply bar with the keyboard; a short swipe, a sideways drift while scrolling, and dragging a voice note's seek bar don't. Swiping a photo doesn't also open it. Pinch-zoom still works.
 - [ ] Reply with text, a photo and a voice note: the other side sees the quote live; tapping it jumps to the original. Edit the original: the quote updates. Delete it for everyone: the quote says "This message was deleted". Reply to a message from long ago (beyond "Load earlier"), reload: the quote still shows.
+- [ ] Reactions on a phone (iPhone Safari **and** Android Chrome): long-pressing a message opens the sheet (no text selection, no system menu, and the sheet stays open when you lift your finger); a short tap, scrolling and swiping don't open it. Long-pressing a photo doesn't also open the photo.
+- [ ] React from both sides: the pill appears live on the other screen; change and remove a reaction (tap the same emoji again, or tap yours in the pill's list); use **+** for another emoji. Delete the message for everyone: its reactions go. Reload: reactions are still there. Copy puts the text on the clipboard.
 - [ ] Status line: `typing…` appears while the other person types and disappears when they stop or send; `online` while their tab is in front; switching tabs shows `last seen` shortly after.
 
 ## Project layout

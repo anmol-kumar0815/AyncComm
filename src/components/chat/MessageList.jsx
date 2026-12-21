@@ -5,15 +5,17 @@ import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
 import { buildTimeline } from '../../lib/messages'
 import { formatDayLabel, quoteSummary } from '../../lib/format'
+import { summarizeReactions } from '../../lib/reactions'
 
 const NEAR_BOTTOM_PX = 160
 const FLASH_MS = 1600
 const EMPTY = new Map()
 
 /**
- * `originals`: quoted messages that aren't in `messages` (older than the loaded history), from useMessages.
+ * From useMessages: `originals` = quoted messages that aren't in `messages` (older than the loaded
+ * history); `reactions` = messageId -> { userId: { emoji, at } }.
  */
-export default function MessageList({ messages, originals = EMPTY, meId, friendName, status, error, hasMore, loadingMore, onLoadEarlier, onReload, onRetry, onDiscard, onOpenImage, onOpenActions, onReply }) {
+export default function MessageList({ messages, originals = EMPTY, reactions = EMPTY, meId, friendName, status, error, hasMore, loadingMore, onLoadEarlier, onReload, onRetry, onDiscard, onOpenImage, onOpenActions, onReply, onOpenReactions }) {
   const listRef = useRef(null)
   const snapshot = useRef({ firstId: null, lastId: null, scrollHeight: 0 })
   const [unseen, setUnseen] = useState(0)
@@ -139,6 +141,8 @@ export default function MessageList({ messages, originals = EMPTY, meId, friendN
               onOpenImage={onOpenImage}
               onOpenActions={onOpenActions}
               onReply={onReply}
+              reactions={summarizeReactions(reactions.get(item.message.id), { meId, friendName })}
+              onOpenReactions={onOpenReactions}
               highlighted={flashId === item.message.id}
               {...quoteFor(item.message)}
             />

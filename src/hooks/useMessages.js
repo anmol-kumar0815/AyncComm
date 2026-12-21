@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { deleteMessage as deleteMessageApi, editMessage as editMessageApi, fetchMessage, hideMessage as hideMessageApi, fetchMessages, fetchMessagesByIds, insertMessage, uploadChatMedia } from '../lib/api/messages'
+import { deleteMessage as deleteMessageApi, editMessage as editMessageApi, fetchMessage, hideMessage as hideMessageApi, fetchMessages, fetchMessagesByIds, fetchReactions, insertMessage, reactToMessage as reactToMessageApi, uploadChatMedia } from '../lib/api/messages'
 import { mergeCatchUp, mergeMessages } from '../lib/messages'
+import { applyReactions, nextReaction } from '../lib/reactions'
 
 const TYPING_TIMEOUT_MS = 5000 // forget "typing…" if we stop hearing from them
 
@@ -20,6 +21,10 @@ const emptyRow = {
  * A reply stores only the id of the message it quotes. The quote is drawn from that message: from
  * the list when it's loaded, otherwise from `originals`, which fetches the ones older than the
  * loaded history (id -> row, or null when I can't see it because I deleted it for me).
+ *
+ * Reactions live beside the messages (`reactions`: messageId -> { userId: { emoji, at } }), loaded
+ * with each page of history and kept live; `react(id, emoji)` follows WhatsApp's rule (the same
+ * emoji again takes it off).
  */
 export function useMessages(conversationId, userId) {
   const [messages, setMessages] = useState([])
@@ -63,10 +68,33 @@ export function useMessages(conversationId, userId) {
       .catch(() => missing.forEach((id) => requested.current.delete(id))) // try again the next time the list changes
   }, [messages, notHidden])
 
+  // ---- reactions ----
+  const [reactions, setReactions] = useState(() => new Map())
+  const reactionsNow = useRef(reactions)
+  useEffect(() => { reactionsNow.current = reactions })
+  // Each change to a message's reactions (mine, or one arriving live) is counted, so a fetch that
+  // started before the change can't put the old state back when it lands.
+  const changes = useRef(new Map())
+  const applyChange = useCallback((rows) => {
+    rows.forEach((r) => changes.current.set(r.message_id, (changes.current.get(r.message_id) ?? 0) + 1))
+    setReactions((prev) => applyReactions(prev, rows))
+  }, [])
+  const loadReactions = useCallback((ids) => {
+    if (ids.length === 0) return
+    const seen = new Map(ids.map((id) => [id, changes.current.get(id) ?? 0]))
+    fetchReactions(ids)
+      .then((rows) => {
+        const untouched = new Set(ids.filter((id) => (changes.current.get(id) ?? 0) === seen.get(id)))
+        setReactions((prev) => applyReactions(prev, rows.filter((r) => untouched.has(r.message_id)), [...untouched]))
+      })
+      .catch((e) => console.warn("couldn't load reactions", e)) // the messages still show; reactions are extra
+  }, [])
+
   // ---- history + live updates ----
   const loadLatest = useCallback(async ({ initial }) => {
     try {
       const { messages: rows, hasMore: more } = await fetchMessages(conversationId)
+      loadReactions(rows.map((r) => r.id)) // also picks up reactions missed while we were away
       if (initial) {
         merge(rows)
         setHasMore(more)
@@ -85,7 +113,7 @@ export function useMessages(conversationId, userId) {
       if (initial) { setStatus('error'); setError(e.message) }
       else console.warn('catch-up failed', e)
     }
-  }, [conversationId, merge, notHidden])
+  }, [conversationId, merge, notHidden, loadReactions])
 
   useEffect(() => {
     loadLatest({ initial: true }) // eslint-disable-line react-hooks/set-state-in-effect -- fetching external data on mount
@@ -124,6 +152,9 @@ export function useMessages(conversationId, userId) {
         forget(id)
         setMessages((prev) => prev.filter((m) => m.id !== id))
       })
+      // Reactions added, changed or taken off (taking off is an update to emoji = null, see migration 008).
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reactions', filter: `conversation_id=eq.${conversationId}` }, ({ new: r }) => applyChange([r]))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'message_reactions', filter: `conversation_id=eq.${conversationId}` }, ({ new: r }) => applyChange([r]))
       .subscribe((s) => {
         joined.current = s === 'SUBSCRIBED'
         if (s !== 'SUBSCRIBED') return
@@ -145,7 +176,7 @@ export function useMessages(conversationId, userId) {
       urls.forEach((u) => URL.revokeObjectURL(u))
       urls.clear()
     }
-  }, [conversationId, userId, loadLatest, merge, forget])
+  }, [conversationId, userId, loadLatest, merge, forget, applyChange])
 
   const loadEarlier = useCallback(async () => {
     const oldest = messages.find((m) => !m.pending && !m.failed)
@@ -153,6 +184,7 @@ export function useMessages(conversationId, userId) {
     setLoadingMore(true)
     try {
       const { messages: rows, hasMore: more } = await fetchMessages(conversationId, { before: oldest.created_at })
+      loadReactions(rows.map((r) => r.id))
       merge(rows)
       setHasMore(more)
     } catch (e) {
@@ -160,7 +192,7 @@ export function useMessages(conversationId, userId) {
     } finally {
       setLoadingMore(false)
     }
-  }, [conversationId, messages, loadingMore, merge])
+  }, [conversationId, messages, loadingMore, merge, loadReactions])
 
   // ---- sending ----
   const patch = useCallback((id, changes) => {
@@ -275,11 +307,25 @@ export function useMessages(conversationId, userId) {
     }
   }, [merge, forget])
 
+  // React (or take my reaction off with null). Optimistic: it shows at once and is put back if the server says no.
+  const react = useCallback(async (id, emoji) => {
+    const before = reactionsNow.current.get(id)?.[userId] ?? null
+    const next = nextReaction(before?.emoji ?? null, emoji)
+    if (next === (before?.emoji ?? null)) return
+    applyChange([{ message_id: id, user_id: userId, emoji: next, reacted_at: new Date().toISOString() }])
+    try {
+      await reactToMessageApi(id, next)
+    } catch (e) {
+      applyChange([{ message_id: id, user_id: userId, emoji: before?.emoji ?? null, reacted_at: before?.at }])
+      throw e
+    }
+  }, [userId, applyChange])
+
   const retry = useCallback((id) => deliver(id), [deliver])
   const discard = useCallback((id) => {
     drafts.current.delete(id)
     setMessages((prev) => prev.filter((m) => m.id !== id))
   }, [])
 
-  return { messages, originals, status, error, hasMore, loadingMore, loadEarlier, reload: () => loadLatest({ initial: true }), sendText, sendImage, sendAudio, retry, discard, editMessage, deleteMessage, hideMessage, notifyTyping, friendTyping }
+  return { messages, originals, reactions, react, status, error, hasMore, loadingMore, loadEarlier, reload: () => loadLatest({ initial: true }), sendText, sendImage, sendAudio, retry, discard, editMessage, deleteMessage, hideMessage, notifyTyping, friendTyping }
 }

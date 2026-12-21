@@ -20,7 +20,7 @@ import MessageActionsDialog from '../src/components/chat/MessageActionsDialog.js
 import ChatThread from '../src/components/chat/ChatThread.jsx'
 import { ChatsContext } from '../src/hooks/chatsContext.js'
 import { ToastProvider } from '../src/components/ui/toast.jsx'
-import { SWIPE_REPLY_PX } from '../src/hooks/useSwipeToReply.js'
+import { SWIPE_REPLY_PX } from '../src/hooks/useMessageGestures.js'
 
 const ME = 'me'
 const msg = (id, over = {}) => ({
@@ -101,12 +101,20 @@ describe('swipe right to reply', () => {
     const { h } = bubble({ media_type: 'image', media_path: 'c/p.jpg', media_width: 400, media_height: 300, content: '' })
     const photo = screen.getByRole('button', { name: /Open photo/ })
     drag(photo, { dx: FAR_ENOUGH })
-    fireEvent.click(photo)
+    fireEvent.click(photo, { detail: 1 }) // the click a touch release produces
     expect(h.onReply).toHaveBeenCalled()
     expect(h.onOpenImage).not.toHaveBeenCalled()
 
     drag(photo) // a plain tap: down and up in place
-    fireEvent.click(photo)
+    fireEvent.click(photo, { detail: 1 })
+    expect(h.onOpenImage).toHaveBeenCalled()
+  })
+
+  it('only touch ghosts are swallowed: a keyboard click right after a swipe still works', () => {
+    const { h } = bubble({ media_type: 'image', media_path: 'c/p.jpg', media_width: 400, media_height: 300, content: '' })
+    const photo = screen.getByRole('button', { name: /Open photo/ })
+    drag(photo, { dx: FAR_ENOUGH })
+    fireEvent.click(photo, { detail: 0 }) // Enter / Space on a focused button
     expect(h.onOpenImage).toHaveBeenCalled()
   })
 })

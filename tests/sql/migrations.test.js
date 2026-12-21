@@ -12,7 +12,7 @@ import path from 'node:path'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sql = (rel) => readFileSync(path.join(root, rel), 'utf8')
-const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies'].map((n) => `migrations/${n}.sql`)
+const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies', '008_reactions'].map((n) => `migrations/${n}.sql`)
 
 const A = '00000000-0000-0000-0000-00000000000a'
 const B = '00000000-0000-0000-0000-00000000000b'
@@ -603,6 +603,106 @@ describe.each([
       const reply = await send(B, 'cannot repoint', original)
       await as(B, EMAIL[B])
       await denied('update messages set reply_to_id = null where id = $1', [reply])
+    })
+  })
+
+  // ---------------------------------------------------------------------------
+  // 008: reactions
+  // ---------------------------------------------------------------------------
+  describe('reactions', () => {
+    const EMAIL = { [A]: 'alice@example.com', [B]: 'bob@example.com', [C]: 'carol@example.com' }
+    let target
+    const react = async (who, id, emoji) => {
+      await as(who, EMAIL[who])
+      await q('select react_to_message($1, $2)', [id, emoji])
+    }
+    // what the people in the chat see: user -> emoji, removed ones left out
+    const reactionsOn = async (id, viewer = A) => {
+      await as(viewer, EMAIL[viewer])
+      const rows = await q('select user_id, emoji from message_reactions where message_id = $1 and emoji is not null order by user_id', [id])
+      return Object.fromEntries(rows.map((r) => [r.user_id, r.emoji]))
+    }
+
+    it('lets both people react, to their own message or the other one, one emoji each', async () => {
+      await as(A, EMAIL[A])
+      target = await one(`insert into messages (conversation_id, sender_id, content) values ($1, auth.uid(), 'pizza tonight?') returning id`, [conv])
+      await react(B, target, '❤️')
+      await react(A, target, '👍') // on her own message
+      expect(await reactionsOn(target)).toEqual({ [A]: '👍', [B]: '❤️' })
+      expect(await reactionsOn(target, B)).toEqual({ [A]: '👍', [B]: '❤️' }) // both see the same
+    })
+
+    it('a new emoji replaces mine; taking it off leaves the other person', async () => {
+      await react(B, target, '😂')
+      expect(await reactionsOn(target)).toEqual({ [A]: '👍', [B]: '😂' })
+      await react(B, target, null)
+      expect(await reactionsOn(target)).toEqual({ [A]: '👍' })
+      await react(B, target, '') // again, and with '': still fine
+      await react(B, target, null)
+      expect(await reactionsOn(target)).toEqual({ [A]: '👍' })
+    })
+
+    it('takes a reaction off with an UPDATE (row kept, emoji null), so realtime never sends a DELETE', async () => {
+      await react(A, target, null)
+      await admin()
+      expect(await q('select emoji from message_reactions where message_id = $1 and user_id = $2', [target, A])).toEqual([{ emoji: null }])
+      await react(A, target, '👍') // and it can come back
+      expect(await reactionsOn(target)).toEqual({ [A]: '👍' })
+    })
+
+    it('accepts real emoji (flags, skin tones, families, keycaps) and refuses text', async () => {
+      for (const e of ['🇮🇳', '👍🏽', '👨‍👩‍👧‍👦', '1️⃣', '🙏']) {
+        await react(B, target, e)
+        expect((await reactionsOn(target))[B]).toBe(e)
+      }
+      await as(B, EMAIL[B])
+      for (const bad of ['lol', 'ok👍', '👍 👍', '1', '<b>', '😀'.repeat(17)]) {
+        await expect(db.query('select react_to_message($1, $2)', [target, bad])).rejects.toThrow(/invalid_reaction/)
+      }
+      expect((await reactionsOn(target))[B]).toBe('🙏') // unchanged by the refused ones
+    })
+
+    it('only the people in the conversation can see or add reactions', async () => {
+      await as(C, EMAIL[C])
+      expect(await one('select count(*)::int from message_reactions')).toBe(0)
+      await expect(db.query('select react_to_message($1, $2)', [target, '😈'])).rejects.toThrow(/message_not_found/)
+      await expect(db.query('select react_to_message($1, $2)', ['00000000-0000-0000-0000-0000000000ff', '👍'])).rejects.toThrow(/message_not_found/)
+      await anon()
+      await denied('select react_to_message($1, $2)', [target, '👍'])
+      await denied('select * from message_reactions')
+    })
+
+    it('nobody can write reactions directly, not even their own', async () => {
+      await as(B, EMAIL[B])
+      await denied(`insert into message_reactions (message_id, user_id, conversation_id, emoji) values ($1, auth.uid(), $2, '👍')`, [target, conv])
+      await denied(`update message_reactions set emoji = '💩' where message_id = $1`, [target])
+      await denied('delete from message_reactions where message_id = $1', [target])
+      await admin()
+      await denied(`insert into message_reactions (message_id, user_id, conversation_id, emoji) values ($1, $2, $3, 'nope')`, [target, C, conv]) // the table rule too
+    })
+
+    it('deleting a message for everyone takes its reactions off, and it cannot get new ones', async () => {
+      expect(Object.keys(await reactionsOn(target))).toHaveLength(2)
+      await as(A, EMAIL[A])
+      await q('select delete_message($1)', [target])
+      expect(await reactionsOn(target, B)).toEqual({})
+      await as(B, EMAIL[B])
+      await expect(db.query('select react_to_message($1, $2)', [target, '👍'])).rejects.toThrow(/not_reactable/)
+      await q('select react_to_message($1, null)', [target]) // taking one off is always fine
+    })
+
+    it('removes reactions with their message if it is ever removed outright', async () => {
+      await as(A, EMAIL[A])
+      const temp = await one(`insert into messages (conversation_id, sender_id, content) values ($1, auth.uid(), 'temp') returning id`, [conv])
+      await react(B, temp, '👍')
+      await admin()
+      await q('delete from messages where id = $1', [temp])
+      expect(await one('select count(*)::int from message_reactions where message_id = $1', [temp])).toBe(0)
+    })
+
+    it('is published for realtime', async () => {
+      await admin()
+      expect(await one(`select count(*)::int from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'message_reactions'`)).toBe(1)
     })
   })
 })

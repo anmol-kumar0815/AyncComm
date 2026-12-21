@@ -8,6 +8,8 @@ export function friendlyError(error, fallback = 'Something went wrong. Please tr
   if (/not_editable/.test(msg)) return "This message can't be edited."
   if (/message_not_found/.test(msg)) return 'That message no longer exists.'
   if (/invalid_content/.test(msg)) return 'A message must be between 1 and 4000 characters.'
+  if (/not_reactable/.test(msg)) return "You can't react to a deleted message." // migration 008
+  if (/invalid_reaction/.test(msg)) return 'A reaction has to be an emoji.'
   if (/invalid_reply/.test(msg)) return "The message you're replying to isn't in this chat any more." // migration 007
   const code = error.code || error.error_code || ''
 

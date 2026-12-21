@@ -71,6 +71,26 @@ export async function fetchMessagesByIds(ids) {
   return data ?? []
 }
 
+const REACTION_COLUMNS = 'message_id, user_id, emoji, reacted_at'
+
+/** The reactions on these messages (ones that were taken off are left out). */
+export async function fetchReactions(messageIds) {
+  if (messageIds.length === 0) return []
+  const { data, error } = await supabase
+    .from('message_reactions')
+    .select(REACTION_COLUMNS)
+    .in('message_id', messageIds)
+    .not('emoji', 'is', null)
+  if (error) throw new Error(friendlyError(error, "Couldn't load reactions."))
+  return data ?? []
+}
+
+/** Put my reaction on a message (replacing my previous one), or take it off with null. */
+export async function reactToMessage(id, emoji) {
+  const { error } = await supabase.rpc('react_to_message', { p_message_id: id, p_emoji: emoji })
+  if (error) throw new Error(friendlyError(error, "Couldn't react to the message."))
+}
+
 /** Edit your own text message (server enforces the 15-minute window). Returns the updated row. */
 export async function editMessage(id, content) {
   const { data, error } = await supabase.rpc('edit_message', { p_message_id: id, p_content: content })

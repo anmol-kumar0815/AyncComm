@@ -1,20 +1,23 @@
 import { useState } from 'react'
-import { ArrowLeft, Info, Pencil, Reply, Trash2 } from 'lucide-react'
+import { ArrowLeft, Copy, Info, Pencil, Reply, Trash2 } from 'lucide-react'
 import { Dialog } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
+import ReactionBar from './ReactionBar'
 import Ticks from './Ticks'
 import { formatDateTime, messagePreview } from '../../lib/format'
-import { canDelete, canEdit, canReply, editMinutesLeft } from '../../lib/receipts'
+import { canDelete, canEdit, canReact, canReply, editMinutesLeft } from '../../lib/receipts'
 
 /**
- * Options for a message: reply (the keyboard/mouse way to do swipe-to-reply), info (mine: sent /
- * delivered / read times), edit (mine, recent), and delete. Delete asks which kind: for everyone (mine only) or just for me (any message).
- * Mounted only while open, so it always starts on the menu. It receives the *live* message,
- * so the info view updates in place if the recipient reads it while you're looking.
+ * The message sheet (long press on a phone, the arrow or React button on a computer): reactions on
+ * top, then reply (the keyboard/mouse way to do swipe-to-reply), copy, info (mine: sent / delivered /
+ * read times), edit (mine, recent), and delete. Delete asks which kind: for everyone (mine only) or
+ * just for me (any message). `initialView="reactions"` opens on who reacted with what (tapping the
+ * pill under a bubble). Mounted only while open. It receives the *live* message and reactions, so
+ * the views update in place (e.g. the recipient reads it while you're looking).
  */
-export default function MessageActionsDialog({ message, meId, friendName, onClose, onReply, onEdit, onDeleteForEveryone, onDeleteForMe }) {
-  const [view, setView] = useState('menu') // menu | info | confirm
+export default function MessageActionsDialog({ message, meId, friendName, reactions = null, initialView = 'menu', onClose, onReact, onReply, onCopy, onEdit, onDeleteForEveryone, onDeleteForMe }) {
+  const [view, setView] = useState(initialView) // menu | info | confirm | reactions
   const [busy, setBusy] = useState(false)
   if (!message) return null
 
@@ -28,7 +31,10 @@ export default function MessageActionsDialog({ message, meId, friendName, onClos
     try { await fn(message.id) } finally { setBusy(false); onClose() }
   }
 
-  const title = view === 'info' ? 'Message info' : view === 'confirm' ? 'Delete message?' : 'Message options'
+  const copyable = !deleted && Boolean(message.content) // text, or a photo's caption
+  const pick = (emoji) => { onReact(message.id, emoji); onClose() }
+
+  const title = { info: 'Message info', confirm: 'Delete message?', reactions: 'Reactions' }[view] ?? 'Message options'
 
   return (
     <Dialog open onClose={onClose} title={title}>
@@ -38,6 +44,8 @@ export default function MessageActionsDialog({ message, meId, friendName, onClos
         </button>
       )}
 
+      {view === 'menu' && onReact && canReact(message) && <ReactionBar current={reactions?.mine ?? null} onPick={pick} />}
+
       <blockquote className="mb-4 line-clamp-3 rounded-xl bg-gray-100 px-3 py-2 text-sm text-gray-700 [overflow-wrap:anywhere]">
         {messagePreview({ type: message.media_type, content: message.content, durationMs: message.media_duration_ms, deleted })}
       </blockquote>
@@ -46,6 +54,9 @@ export default function MessageActionsDialog({ message, meId, friendName, onClos
         <ul className="-mx-2 space-y-0.5">
           {onReply && canReply(message) && (
             <li><Row icon={Reply} onClick={() => { onReply(message.id); onClose() }}>Reply</Row></li>
+          )}
+          {onCopy && copyable && (
+            <li><Row icon={Copy} onClick={() => { onCopy(message.id); onClose() }}>Copy</Row></li>
           )}
           {mine && !deleted && <li><Row icon={Info} onClick={() => setView('info')}>Message info</Row></li>}
           {editable && (
@@ -66,6 +77,27 @@ export default function MessageActionsDialog({ message, meId, friendName, onClos
           <InfoRow label="Read" value={message.read_at ? formatDateTime(message.read_at) : `${friendName} hasn't read it yet`} state="read" pending={!message.read_at} />
           {message.edited_at && <InfoRow label="Edited" value={formatDateTime(message.edited_at)} />}
         </dl>
+      )}
+
+      {view === 'reactions' && (
+        <ul className="-mx-2 space-y-0.5">
+          {(reactions?.list ?? []).map((r) => (
+            <li key={r.userId}>
+              {r.mine && onReact ? (
+                <button type="button" onClick={() => pick(null)} aria-label={`Remove your ${r.emoji} reaction`} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                  <span className="flex-1"><span className="block font-medium text-gray-900">You</span><span className="text-sm text-gray-500">Tap to remove</span></span>
+                  <span className="text-2xl">{r.emoji}</span>
+                </button>
+              ) : (
+                <div className="flex items-center gap-3 px-3 py-2.5">
+                  <span className="flex-1 font-medium text-gray-900">{r.name}</span>
+                  <span className="text-2xl">{r.emoji}</span>
+                </div>
+              )}
+            </li>
+          ))}
+          {!reactions && <li className="px-3 py-2.5 text-gray-500">No reactions yet.</li>}
+        </ul>
       )}
 
       {view === 'confirm' && (

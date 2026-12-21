@@ -32,6 +32,9 @@ export const canDelete = (m, meId) => m.sender_id === meId && isSettled(m)
 /** Reply works on anything sent and not deleted, yours or theirs (an unsent one has nothing to point at yet). */
 export const canReply = (m) => isSettled(m)
 
+/** Reactions: same rule (WhatsApp lets you react to your own messages too). */
+export const canReact = (m) => isSettled(m)
+
 /** Whole minutes left to edit (at least 1 while editing is still possible), else 0. */
 export function editMinutesLeft(m, now = Date.now()) {
   const left = EDIT_WINDOW_MS - (now - new Date(m.created_at).getTime())

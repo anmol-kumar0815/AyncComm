@@ -19,16 +19,18 @@ vi.mock('../src/lib/api/messages', () => ({
   uploadChatMedia: vi.fn(),
   fetchMessage: vi.fn(),
   fetchMessagesByIds: vi.fn(async () => []),
+  fetchReactions: vi.fn(async () => []),
+  reactToMessage: vi.fn(async () => {}),
   editMessage: vi.fn(),
   deleteMessage: vi.fn(),
   hideMessage: vi.fn(),
 }))
 
 import { useMessages } from '../src/hooks/useMessages.js'
-import { deleteMessage, editMessage, hideMessage, fetchMessage, fetchMessages, fetchMessagesByIds, insertMessage, uploadChatMedia } from '../src/lib/api/messages'
+import { deleteMessage, editMessage, hideMessage, fetchMessage, fetchMessages, fetchMessagesByIds, fetchReactions, insertMessage, reactToMessage, uploadChatMedia } from '../src/lib/api/messages'
 
 // channel.handlers order is the order useMessages registers them
-const [ON_INSERT, ON_UPDATE, ON_TYPING, ON_HIDDEN] = [0, 1, 2, 3]
+const [ON_INSERT, ON_UPDATE, ON_TYPING, ON_HIDDEN, ON_REACTION_INSERT, ON_REACTION_UPDATE] = [0, 1, 2, 3, 4, 5]
 
 const ME = 'me'
 const FRIEND = 'friend'
@@ -479,5 +481,103 @@ describe('replies', () => {
     expect(result.current.messages.find((m) => m.id === 'mine').reply_to_id).toBeNull()
     await act(async () => { server.reject(new Error("Couldn't delete the message.")); await done })
     expect(result.current.messages.find((m) => m.id === 'mine').reply_to_id).toBe('h1')
+  })
+})
+
+describe('reactions', () => {
+  const r = (message_id, user_id, emoji, reacted_at = '2026-01-01T10:30:00Z') => ({ message_id, user_id, emoji, reacted_at })
+  const on = (result, id) => result.current.reactions.get(id)
+
+  it('loads the reactions of the history page in one request', async () => {
+    fetchReactions.mockResolvedValueOnce([r('h1', FRIEND, '👍'), r('h1', ME, '❤️'), r('h2', FRIEND, '😂')])
+    const { result } = await setup([row('h1'), row('h2', { created_at: '2026-01-01T10:01:00Z' })])
+    await waitFor(() => expect(on(result, 'h2')).toBeTruthy())
+    expect(fetchReactions).toHaveBeenCalledTimes(1)
+    expect(fetchReactions).toHaveBeenCalledWith(['h1', 'h2'])
+    expect(on(result, 'h1')).toEqual({ [FRIEND]: { emoji: '👍', at: '2026-01-01T10:30:00Z' }, [ME]: { emoji: '❤️', at: '2026-01-01T10:30:00Z' } })
+  })
+
+  it('loads them for older pages too', async () => {
+    const { result } = await setup([row('b', { created_at: '2026-01-01T10:01:00Z' })])
+    fetchMessages.mockResolvedValueOnce({ messages: [row('a')], hasMore: false })
+    fetchReactions.mockResolvedValueOnce([r('a', FRIEND, '🙏')])
+    await act(async () => { await result.current.loadEarlier() })
+    await waitFor(() => expect(on(result, 'a')?.[FRIEND]?.emoji).toBe('🙏'))
+    expect(fetchReactions).toHaveBeenLastCalledWith(['a'])
+  })
+
+  it("shows the other person's reactions live: added, changed, taken off", async () => {
+    const { result } = await setup()
+    act(() => { channel.handlers[ON_REACTION_INSERT]({ new: r('h1', FRIEND, '👍') }) })
+    expect(on(result, 'h1')[FRIEND].emoji).toBe('👍')
+    act(() => { channel.handlers[ON_REACTION_UPDATE]({ new: r('h1', FRIEND, '😮') }) })
+    expect(on(result, 'h1')[FRIEND].emoji).toBe('😮')
+    act(() => { channel.handlers[ON_REACTION_UPDATE]({ new: r('h1', FRIEND, null) }) })
+    expect(on(result, 'h1')).toBeUndefined()
+  })
+
+  it('my reaction shows at once; another emoji replaces it; the same one again takes it off', async () => {
+    const { result } = await setup()
+    const server = deferred()
+    reactToMessage.mockReturnValueOnce(server.promise)
+    let done
+    act(() => { done = result.current.react('h1', '👍') })
+    expect(on(result, 'h1')[ME].emoji).toBe('👍') // before the server answers
+    await act(async () => { server.resolve(); await done })
+    expect(reactToMessage).toHaveBeenLastCalledWith('h1', '👍')
+
+    await act(async () => { await result.current.react('h1', '❤️') })
+    expect(on(result, 'h1')[ME].emoji).toBe('❤️')
+    expect(reactToMessage).toHaveBeenLastCalledWith('h1', '❤️')
+
+    await act(async () => { await result.current.react('h1', '❤️') })
+    expect(on(result, 'h1')).toBeUndefined()
+    expect(reactToMessage).toHaveBeenLastCalledWith('h1', null)
+  })
+
+  it("taking off a reaction I don't have does nothing", async () => {
+    const { result } = await setup()
+    await act(async () => { await result.current.react('h1', null) })
+    expect(reactToMessage).not.toHaveBeenCalled()
+  })
+
+  it('puts my previous reaction back if the server refuses', async () => {
+    fetchReactions.mockResolvedValueOnce([r('h1', ME, '👍')])
+    const { result } = await setup()
+    await waitFor(() => expect(on(result, 'h1')).toBeTruthy())
+    reactToMessage.mockRejectedValueOnce(new Error("You can't react to a deleted message."))
+    await act(async () => { await expect(result.current.react('h1', '😂')).rejects.toThrow(/deleted message/) })
+    expect(on(result, 'h1')[ME]).toEqual({ emoji: '👍', at: '2026-01-01T10:30:00Z' })
+  })
+
+  it('catching up after being away replaces what we had (a reaction taken off meanwhile goes)', async () => {
+    fetchReactions.mockResolvedValueOnce([r('h1', FRIEND, '👍')])
+    const { result } = await setup()
+    await waitFor(() => expect(on(result, 'h1')).toBeTruthy())
+    fetchMessages.mockResolvedValueOnce({ messages: [row('h1')], hasMore: false })
+    fetchReactions.mockResolvedValueOnce([])
+    await act(async () => { channel.subscribeCb('SUBSCRIBED') })
+    await waitFor(() => expect(on(result, 'h1')).toBeUndefined())
+  })
+
+  it('a slow fetch cannot undo a reaction that changed while it was in flight', async () => {
+    const { result } = await setup()
+    const slow = deferred()
+    fetchMessages.mockResolvedValueOnce({ messages: [row('h1')], hasMore: false })
+    fetchReactions.mockReturnValueOnce(slow.promise)
+    await act(async () => { channel.subscribeCb('SUBSCRIBED') }) // catch-up starts fetching reactions
+    act(() => { channel.handlers[ON_REACTION_INSERT]({ new: r('h1', FRIEND, '❤️') }) }) // ...and one arrives live meanwhile
+    await act(async () => { slow.resolve([]) }) // the fetch was taken before that reaction
+    expect(on(result, 'h1')[FRIEND].emoji).toBe('❤️')
+  })
+
+  it('a failed reactions fetch leaves the messages showing', async () => {
+    fetchReactions.mockRejectedValueOnce(new Error('offline'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { result } = await setup()
+    expect(result.current.status).toBe('ready')
+    expect(result.current.messages).toHaveLength(1)
+    await waitFor(() => expect(warn).toHaveBeenCalled())
+    warn.mockRestore()
   })
 })
