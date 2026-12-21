@@ -21,6 +21,10 @@
   .pt-safe { padding-top: max(var(--pad-t, 0px), env(safe-area-inset-top)); }
   .pb-safe { padding-bottom: max(var(--pad-b, 0px), env(safe-area-inset-bottom)); }
   .scrollbar-thin { scrollbar-width: thin; }
+  /* Swipe-to-reply rows: the browser keeps vertical scrolling (and pinch-zoom where it understands that
+     keyword; the first line is the fallback) and leaves sideways drags to us. Plain declarations on purpose:
+     Tailwind's touch-* classes compose through variables, so an unsupported keyword would turn into `auto`. */
+  .touch-swipe { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 }
 
 @keyframes slide-up { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }

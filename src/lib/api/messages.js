@@ -5,7 +5,7 @@ import { baseMime, createUrlCache, extFromMime } from '../media'
 export const PAGE_SIZE = 40
 export const BUCKET = 'chat-media'
 const COLUMNS =
-  'id, conversation_id, sender_id, content, media_type, media_path, media_mime, media_duration_ms, media_width, media_height, created_at, delivered_at, read_at, edited_at, deleted_at'
+  'id, conversation_id, sender_id, content, media_type, media_path, media_mime, media_duration_ms, media_width, media_height, created_at, delivered_at, read_at, edited_at, deleted_at, reply_to_id'
 
 /** Newest `limit` messages (optionally older than `before`), returned oldest-first. */
 export async function fetchMessages(conversationId, { before, limit = PAGE_SIZE } = {}) {
@@ -58,6 +58,17 @@ export async function fetchMessage(id) {
   const { data, error } = await supabase.from('messages').select(COLUMNS).eq('id', id).maybeSingle()
   if (error) throw new Error(friendlyError(error))
   return data
+}
+
+/**
+ * Several messages by id: the originals that replies quote when they're older than what's loaded.
+ * RLS applies, so one I deleted "for me" just isn't returned.
+ */
+export async function fetchMessagesByIds(ids) {
+  if (ids.length === 0) return []
+  const { data, error } = await supabase.from('messages').select(COLUMNS).in('id', ids)
+  if (error) throw new Error(friendlyError(error, "Couldn't load the quoted message."))
+  return data ?? []
 }
 
 /** Edit your own text message (server enforces the 15-minute window). Returns the updated row. */

@@ -13,6 +13,7 @@ existing project in place (no data is dropped).
 | `004_receipts_edit_delete_presence.sql` | Delivered/read timestamps per message, `edit_message` (15-minute window) and `delete_message` (tombstone), `last_seen_at`, richer `get_chat_list`, storage delete policy. Also stops clients forging receipts/timestamps on insert |
 | `005_delete_for_me.sql` | `message_hidden` + `hide_message`: "delete for me" hides a message from your view only. RLS hides it from every read; `get_chat_list` skips it for the preview and unread count |
 | `006_password_signup.sql` | Password sign-up: new accounts with a password are marked `has_password` at creation (and existing ones backfilled); `email_has_password` reads the real password record |
+| `007_replies.sql` | Replies: `messages.reply_to_id` points at the quoted message (a pointer, never a copy, so edits and "delete for everyone" show through; `on delete set null`). A trigger only accepts a message from the same conversation. Redefines `delete_message` so a tombstone drops its quote too |
 | `add_has_password.sql` | Older one-off; already covered by `001`. Safe to skip |
 
 Dev data: run `seed.sql` (repo root) after the migrations to create the

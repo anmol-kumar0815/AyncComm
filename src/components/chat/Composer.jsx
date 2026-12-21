@@ -3,6 +3,7 @@ import { Check, ImagePlus, Mic, Pencil, Send, Smile, Keyboard, X } from 'lucide-
 import { Button } from '../ui/button'
 import { cn } from '../../lib/utils'
 import EmojiPanel from './EmojiPanel'
+import QuotedMessage from './QuotedMessage'
 import VoiceRecorderBar from './VoiceRecorderBar'
 import { useToast } from '../ui/toast'
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder'
@@ -17,8 +18,12 @@ const isTouchDevice = () => window.matchMedia?.('(pointer: coarse)').matches
  * `editing` ({ id, content }) switches the box into "edit this message" mode: pre-filled, Enter saves,
  * Esc cancels, no photo/voice buttons. The parent remounts us (key) when that changes, so normal
  * drafts are untouched by an edit.
+ *
+ * `replyTo` ({ id, quote }) shows what the next message will reply to, above the box. It doesn't
+ * remount us (the draft stays); the parent attaches it to whatever is sent next (text, photo or
+ * voice note) and clears it. Esc or the X cancels it.
  */
-export default function Composer({ conversationId, disabled, onSendText, onPickImage, onSendAudio, onTyping, editing = null, onSaveEdit, onCancelEdit }) {
+export default function Composer({ conversationId, disabled, onSendText, onPickImage, onSendAudio, onTyping, editing = null, onSaveEdit, onCancelEdit, replyTo = null, onCancelReply }) {
   const toast = useToast()
   const isEditing = Boolean(editing)
   const [text, setText] = useState(() => (editing ? editing.content : drafts.get(conversationId) ?? ''))
@@ -27,10 +32,15 @@ export default function Composer({ conversationId, disabled, onSendText, onPickI
   const areaRef = useRef(null)
   const fileRef = useRef(null)
   const textRef = useRef(text)
+  const replyId = replyTo?.id
 
   useEffect(() => {
     textRef.current = text
   }, [text])
+  // Starting a reply puts you straight into the box, ready to type it.
+  useEffect(() => {
+    if (replyId) areaRef.current?.focus()
+  }, [replyId])
   useEffect(() => {
     if (isEditing) return // an edit in progress is not a draft
     const id = conversationId
@@ -89,6 +99,7 @@ export default function Composer({ conversationId, disabled, onSendText, onPickI
     if (e.key === 'Escape') {
       if (emojiOpen) setEmojiOpen(false)
       else if (isEditing) onCancelEdit()
+      else if (replyTo) onCancelReply()
       return
     }
     // Enter sends on desktop; on phones Enter is a newline (there's a Send button).
@@ -142,13 +153,28 @@ export default function Composer({ conversationId, disabled, onSendText, onPickI
     setEmojiOpen(!emojiOpen)
   }
 
+  const replyBar = replyTo && !isEditing && (
+    <div className="flex items-center gap-2 border-t border-gray-200 bg-gray-50 px-3 py-2 md:px-4">
+      <QuotedMessage quote={replyTo.quote} className="min-w-0 flex-1 bg-white" />
+      <button type="button" onClick={onCancelReply} aria-label="Cancel reply" className="shrink-0 rounded-full p-1.5 text-gray-500 hover:bg-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+        <X className="h-5 w-5" />
+      </button>
+    </div>
+  )
+
   if (recorder.phase === 'recording') {
-    return <VoiceRecorderBar elapsedMs={recorder.elapsedMs} level={recorder.level} onCancel={recorder.cancel} onSend={sendRecording} />
+    return (
+      <div className="bg-white">
+        {replyBar /* the voice note is sent as the reply, so keep showing what it answers */}
+        <VoiceRecorderBar elapsedMs={recorder.elapsedMs} level={recorder.level} onCancel={recorder.cancel} onSend={sendRecording} />
+      </div>
+    )
   }
 
   return (
     <div className="bg-white">
       {emojiOpen && <EmojiPanel onPick={addEmoji} />}
+      {replyBar}
       {isEditing && (
         <div className="flex items-center gap-2 border-t border-blue-100 bg-blue-50 px-4 py-2 text-sm text-blue-900">
           <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />

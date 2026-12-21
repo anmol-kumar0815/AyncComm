@@ -11,6 +11,7 @@ import { useMessages } from '../../hooks/useMessages'
 import { useChats } from '../../hooks/chatsContext'
 import { useIsVisible } from '../../hooks/useVisibility'
 import { markConversationRead } from '../../lib/api/chats'
+import { quoteSummary } from '../../lib/format'
 
 /** The open conversation. Remounted (via key) per conversation so all state resets cleanly. */
 export default function ChatThread({ conversationId, meId, friend }) {
@@ -20,6 +21,7 @@ export default function ChatThread({ conversationId, meId, friend }) {
   const toast = useToast()
   const [actionsId, setActionsId] = useState(null) // message whose options dialog is open
   const [editingId, setEditingId] = useState(null)
+  const [replyId, setReplyId] = useState(null) // message the next one sent will reply to
   const [pickedImage, setPickedImage] = useState(null)
   const [lightbox, setLightbox] = useState(null)
   const [dragging, setDragging] = useState(false)
@@ -45,6 +47,18 @@ export default function ChatThread({ conversationId, meId, friend }) {
   const actionsMessage = actionsId ? m.messages.find((x) => x.id === actionsId) : null
   const editingMessage = editingId ? m.messages.find((x) => x.id === editingId) : null
   const editing = editingMessage && !editingMessage.deleted_at ? { id: editingMessage.id, content: editingMessage.content } : null
+  // Gone from the list (e.g. deleted for me in another tab) = nothing left to reply to.
+  const replyMessage = replyId ? m.messages.find((x) => x.id === replyId) : null
+  const replyTo = replyMessage ? { id: replyMessage.id, quote: quoteSummary(replyMessage, { meId, friendName: friend.name }) } : null
+
+  // One thing at a time in the message box: replying and editing replace each other.
+  const startReply = (id) => { setEditingId(null); setReplyId(id) }
+  const startEdit = (id) => { setReplyId(null); setEditingId(id) }
+  // Whatever is sent next (text, photo or voice note) is the reply; after that the box is back to normal.
+  const takeReply = () => {
+    setReplyId(null)
+    return { replyToId: replyTo?.id ?? null }
+  }
 
   const saveEdit = (id, text) => {
     setEditingId(null)
@@ -75,6 +89,7 @@ export default function ChatThread({ conversationId, meId, friend }) {
     <div className="relative flex min-h-0 flex-1 flex-col" {...dropHandlers}>
       <MessageList
         messages={m.messages}
+        originals={m.originals}
         meId={meId}
         friendName={friend.name}
         status={m.status}
@@ -87,18 +102,21 @@ export default function ChatThread({ conversationId, meId, friend }) {
         onDiscard={m.discard}
         onOpenImage={setLightbox}
         onOpenActions={setActionsId}
+        onReply={startReply}
       />
       <Composer
         key={editing ? `edit-${editing.id}` : 'compose'}
         conversationId={conversationId}
         disabled={m.status !== 'ready'}
-        onSendText={m.sendText}
+        onSendText={(text) => m.sendText(text, takeReply())}
         onPickImage={setPickedImage}
-        onSendAudio={m.sendAudio}
+        onSendAudio={(recording) => m.sendAudio(recording, takeReply())}
         onTyping={m.notifyTyping}
         editing={editing}
         onSaveEdit={saveEdit}
         onCancelEdit={() => setEditingId(null)}
+        replyTo={replyTo}
+        onCancelReply={() => setReplyId(null)}
       />
 
       {dragging && (
@@ -113,7 +131,7 @@ export default function ChatThread({ conversationId, meId, friend }) {
         <ImagePreviewDialog
           file={pickedImage}
           onClose={() => setPickedImage(null)}
-          onSend={(prepared, caption) => { m.sendImage(prepared, caption); setPickedImage(null) }}
+          onSend={(prepared, caption) => { m.sendImage(prepared, caption, takeReply()); setPickedImage(null) }}
         />
       )}
       <ImageLightbox image={lightbox} onClose={() => setLightbox(null)} />
@@ -125,7 +143,8 @@ export default function ChatThread({ conversationId, meId, friend }) {
           meId={meId}
           friendName={friend.name}
           onClose={() => setActionsId(null)}
-          onEdit={setEditingId}
+          onReply={startReply}
+          onEdit={startEdit}
           onDeleteForEveryone={removeForEveryone}
           onDeleteForMe={removeForMe}
         />

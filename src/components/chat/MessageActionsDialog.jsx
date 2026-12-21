@@ -1,19 +1,19 @@
 import { useState } from 'react'
-import { ArrowLeft, Info, Pencil, Trash2 } from 'lucide-react'
+import { ArrowLeft, Info, Pencil, Reply, Trash2 } from 'lucide-react'
 import { Dialog } from '../ui/dialog'
 import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
 import Ticks from './Ticks'
 import { formatDateTime, messagePreview } from '../../lib/format'
-import { canDelete, canEdit, editMinutesLeft } from '../../lib/receipts'
+import { canDelete, canEdit, canReply, editMinutesLeft } from '../../lib/receipts'
 
 /**
- * Options for a message: info (mine: sent / delivered / read times), edit (mine, recent),
- * and delete. Delete asks which kind: for everyone (mine only) or just for me (any message).
+ * Options for a message: reply (the keyboard/mouse way to do swipe-to-reply), info (mine: sent /
+ * delivered / read times), edit (mine, recent), and delete. Delete asks which kind: for everyone (mine only) or just for me (any message).
  * Mounted only while open, so it always starts on the menu. It receives the *live* message,
  * so the info view updates in place if the recipient reads it while you're looking.
  */
-export default function MessageActionsDialog({ message, meId, friendName, onClose, onEdit, onDeleteForEveryone, onDeleteForMe }) {
+export default function MessageActionsDialog({ message, meId, friendName, onClose, onReply, onEdit, onDeleteForEveryone, onDeleteForMe }) {
   const [view, setView] = useState('menu') // menu | info | confirm
   const [busy, setBusy] = useState(false)
   if (!message) return null
@@ -44,6 +44,9 @@ export default function MessageActionsDialog({ message, meId, friendName, onClos
 
       {view === 'menu' && (
         <ul className="-mx-2 space-y-0.5">
+          {onReply && canReply(message) && (
+            <li><Row icon={Reply} onClick={() => { onReply(message.id); onClose() }}>Reply</Row></li>
+          )}
           {mine && !deleted && <li><Row icon={Info} onClick={() => setView('info')}>Message info</Row></li>}
           {editable && (
             <li>

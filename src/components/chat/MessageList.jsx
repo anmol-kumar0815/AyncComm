@@ -4,16 +4,24 @@ import MessageBubble from './MessageBubble'
 import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
 import { buildTimeline } from '../../lib/messages'
-import { formatDayLabel } from '../../lib/format'
+import { formatDayLabel, quoteSummary } from '../../lib/format'
 
 const NEAR_BOTTOM_PX = 160
+const FLASH_MS = 1600
+const EMPTY = new Map()
 
-export default function MessageList({ messages, meId, friendName, status, error, hasMore, loadingMore, onLoadEarlier, onReload, onRetry, onDiscard, onOpenImage, onOpenActions }) {
+/**
+ * `originals`: quoted messages that aren't in `messages` (older than the loaded history), from useMessages.
+ */
+export default function MessageList({ messages, originals = EMPTY, meId, friendName, status, error, hasMore, loadingMore, onLoadEarlier, onReload, onRetry, onDiscard, onOpenImage, onOpenActions, onReply }) {
   const listRef = useRef(null)
   const snapshot = useRef({ firstId: null, lastId: null, scrollHeight: 0 })
   const [unseen, setUnseen] = useState(0)
+  const [flashId, setFlashId] = useState(null) // the original a reply's quote was just tapped on
+  const flashTimer = useRef(null)
   const stickToBottom = useRef(true) // was the reader at the bottom before the last resize/scroll?
   const timeline = useMemo(() => buildTimeline(messages), [messages])
+  const byId = useMemo(() => new Map(messages.map((x) => [x.id, x])), [messages])
 
   // Scroll management: stick to the bottom for new messages (unless the reader
   // scrolled up), and keep the viewport still when older messages are prepended.
@@ -47,6 +55,35 @@ export default function MessageList({ messages, meId, friendName, status, error,
     return () => ro.disconnect()
   }, [])
 
+  // A quote fetched after the first paint can make a reply taller: don't let it push the latest message out of view.
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight
+  }, [originals])
+
+  useEffect(() => () => clearTimeout(flashTimer.current), [])
+
+  // Tapping a quote: bring the original into view and flash it, like WhatsApp.
+  const jumpTo = (id) => {
+    const el = listRef.current?.querySelector(`[data-message-id="${id}"]`)
+    if (!el) return
+    const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    el.scrollIntoView?.({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
+    setFlashId(id)
+    clearTimeout(flashTimer.current)
+    flashTimer.current = setTimeout(() => setFlashId(null), FLASH_MS)
+  }
+
+  const quoteFor = (message) => {
+    const id = message.reply_to_id
+    if (!id) return { quote: null, onJumpToQuote: undefined }
+    const original = byId.get(id) ?? originals.get(id) // undefined: still being fetched
+    return {
+      quote: quoteSummary(original, { meId, friendName }),
+      onJumpToQuote: byId.has(id) ? () => jumpTo(id) : undefined, // only what's loaded can be scrolled to
+    }
+  }
+
   const onScroll = () => {
     const el = listRef.current
     stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
@@ -59,7 +96,7 @@ export default function MessageList({ messages, meId, friendName, status, error,
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={listRef} onScroll={onScroll} className="h-full overflow-y-auto scrollbar-thin px-3 py-4 md:px-6" role="log" aria-live="polite" aria-label={`Conversation with ${friendName}`}>
+      <div ref={listRef} onScroll={onScroll} className="h-full overflow-y-auto overflow-x-hidden scrollbar-thin px-3 py-4 md:px-6" role="log" aria-live="polite" aria-label={`Conversation with ${friendName}`}>
         {status === 'loading' && <div className="flex justify-center py-10"><Spinner className="h-6 w-6" label="Loading messages" /></div>}
 
         {status === 'error' && (
@@ -101,6 +138,9 @@ export default function MessageList({ messages, meId, friendName, status, error,
               onDiscard={onDiscard}
               onOpenImage={onOpenImage}
               onOpenActions={onOpenActions}
+              onReply={onReply}
+              highlighted={flashId === item.message.id}
+              {...quoteFor(item.message)}
             />
           ),
         )}

@@ -12,7 +12,7 @@ import path from 'node:path'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sql = (rel) => readFileSync(path.join(root, rel), 'utf8')
-const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup'].map((n) => `migrations/${n}.sql`)
+const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies'].map((n) => `migrations/${n}.sql`)
 
 const A = '00000000-0000-0000-0000-00000000000a'
 const B = '00000000-0000-0000-0000-00000000000b'
@@ -513,6 +513,96 @@ describe.each([
       await q('update profiles set has_password = false where id = $1', [E])
       await anon()
       expect(await one(`select email_has_password('erin@example.com')`)).toBe(true)
+    })
+  })
+
+  // ---------------------------------------------------------------------------
+  // 007: replies
+  // ---------------------------------------------------------------------------
+  describe('replies', () => {
+    const EMAIL = { [A]: 'alice@example.com', [B]: 'bob@example.com', [C]: 'carol@example.com' }
+    const INSERT = `insert into messages (conversation_id, sender_id, content, reply_to_id) values ($1, auth.uid(), $2, $3) returning id`
+    const send = async (who, text, replyTo = null, c = conv) => {
+      await as(who, EMAIL[who])
+      const id = await one(INSERT, [c, text, replyTo])
+      await sleep(8)
+      return id
+    }
+    const quoteOf = async (id) => {
+      await admin()
+      return one('select reply_to_id from messages where id = $1', [id])
+    }
+    let original
+
+    it("lets either person quote a message from their conversation, their own or the other person's", async () => {
+      original = await send(A, 'lunch at 1?')
+      const fromBob = await send(B, 'sure', original)
+      const fromAlice = await send(A, 'or 2', original)
+      expect(await quoteOf(fromBob)).toBe(original)
+      expect(await quoteOf(fromAlice)).toBe(original)
+      expect(await quoteOf(original)).toBeNull() // a normal message quotes nothing
+
+      await as(B, EMAIL[B]) // and the recipient reads the pointer like any other column
+      expect(await one('select reply_to_id from messages where id = $1', [fromAlice])).toBe(original)
+    })
+
+    it('refuses a quote from another conversation and a made-up id with the same error', async () => {
+      await as(A, EMAIL[A])
+      const aliceAndCarol = await one('select get_or_create_conversation($1)', [C])
+      const elsewhere = await send(A, 'hi carol', null, aliceAndCarol)
+
+      // Alice is in both conversations and still can't carry a message from one into the other
+      await as(A, EMAIL[A])
+      await expect(db.query(INSERT, [conv, 'look', elsewhere])).rejects.toThrow(/invalid_reply/)
+      await as(B, EMAIL[B]) // Bob was never in the other conversation
+      await expect(db.query(INSERT, [conv, 'look', elsewhere])).rejects.toThrow(/invalid_reply/)
+      await expect(db.query(INSERT, [conv, 'look', '00000000-0000-0000-0000-0000000000ff'])).rejects.toThrow(/invalid_reply/)
+      // and Carol can't quote into a chat she isn't in at all
+      await as(C, EMAIL[C])
+      await denied(INSERT, [conv, 'sneaky', original])
+    })
+
+    it('stores a pointer, not a copy: deleting the original for everyone leaves nothing of it in the reply', async () => {
+      const doomed = await send(A, 'secret plan')
+      const reply = await send(B, 'great plan', doomed)
+      await as(A, EMAIL[A])
+      await q('select delete_message($1)', [doomed])
+
+      await as(B, EMAIL[B])
+      expect(await one('select reply_to_id from messages where id = $1', [reply])).toBe(doomed) // still points at it...
+      const [quoted] = await q('select content, deleted_at from messages where id = $1', [doomed])
+      expect(quoted.content).toBeNull() // ...which now holds no text
+      expect(quoted.deleted_at).not.toBeNull()
+      expect(JSON.stringify(await q('select * from messages where id = $1', [reply]))).not.toContain('secret plan')
+    })
+
+    it('accepts a reply to a message deleted in the meantime (a race while typing)', async () => {
+      const gone = await send(A, 'nvm')
+      await as(A, EMAIL[A])
+      await q('select delete_message($1)', [gone])
+      expect(await quoteOf(await send(B, 'what was that?', gone))).toBe(gone)
+    })
+
+    it('deleting a reply for everyone drops its quote too', async () => {
+      const reply = await send(B, 'replying', original)
+      await as(B, EMAIL[B])
+      await q('select delete_message($1)', [reply])
+      expect(await quoteOf(reply)).toBeNull()
+    })
+
+    it('keeps the reply, without a quote, if the original row is ever removed', async () => {
+      const temp = await send(A, 'temp')
+      const reply = await send(B, 'keep me', temp)
+      await admin()
+      await q('delete from messages where id = $1', [temp])
+      expect(await one('select content from messages where id = $1', [reply])).toBe('keep me')
+      expect(await quoteOf(reply)).toBeNull()
+    })
+
+    it('still forbids changing a message directly, quote included', async () => {
+      const reply = await send(B, 'cannot repoint', original)
+      await as(B, EMAIL[B])
+      await denied('update messages set reply_to_id = null where id = $1', [reply])
     })
   })
 })

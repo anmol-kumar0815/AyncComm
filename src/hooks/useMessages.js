@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
-import { deleteMessage as deleteMessageApi, editMessage as editMessageApi, fetchMessage, hideMessage as hideMessageApi, fetchMessages, insertMessage, uploadChatMedia } from '../lib/api/messages'
+import { deleteMessage as deleteMessageApi, editMessage as editMessageApi, fetchMessage, hideMessage as hideMessageApi, fetchMessages, fetchMessagesByIds, insertMessage, uploadChatMedia } from '../lib/api/messages'
 import { mergeCatchUp, mergeMessages } from '../lib/messages'
 
 const TYPING_TIMEOUT_MS = 5000 // forget "typing…" if we stop hearing from them
 
 const emptyRow = {
   content: '', media_type: 'text', media_path: null, media_mime: null,
-  media_duration_ms: null, media_width: null, media_height: null,
+  media_duration_ms: null, media_width: null, media_height: null, reply_to_id: null,
 }
 
 /**
@@ -16,6 +16,10 @@ const emptyRow = {
  * Sending is optimistic: the message appears immediately (pending), gets a
  * client-generated id, and is later replaced by the server copy. Realtime also
  * echoes our own insert back; matching ids make that a no-op instead of a duplicate.
+ *
+ * A reply stores only the id of the message it quotes. The quote is drawn from that message: from
+ * the list when it's loaded, otherwise from `originals`, which fetches the ones older than the
+ * loaded history (id -> row, or null when I can't see it because I deleted it for me).
  */
 export function useMessages(conversationId, userId) {
   const [messages, setMessages] = useState([])
@@ -35,6 +39,29 @@ export function useMessages(conversationId, userId) {
   const merge = useCallback((rows) => setMessages((prev) => mergeMessages(prev, notHidden(rows))), [notHidden])
   const shown = useRef([]) // latest rendered list, readable from async callbacks
   useEffect(() => { shown.current = messages })
+
+  // ---- quoted messages that aren't in the loaded history ----
+  const [originals, setOriginals] = useState(() => new Map())
+  const requested = useRef(new Set()) // fetched, being fetched, or known to be gone: never ask twice
+  // I deleted it for me: replies quoting it say "Message unavailable" and it is never fetched back.
+  const forget = useCallback((id) => {
+    requested.current.add(id)
+    setOriginals((prev) => new Map(prev).set(id, null))
+  }, [])
+  useEffect(() => {
+    const loaded = new Set(messages.map((x) => x.id))
+    const missing = [...new Set(messages.map((x) => x.reply_to_id))].filter((id) => id && !loaded.has(id) && !requested.current.has(id))
+    if (missing.length === 0) return
+    missing.forEach((id) => requested.current.add(id))
+    fetchMessagesByIds(missing)
+      .then((rows) => setOriginals((prev) => {
+        const next = new Map(prev)
+        missing.forEach((id) => next.set(id, null)) // not returned = not visible to me
+        notHidden(rows).forEach((r) => next.set(r.id, r))
+        return next
+      }))
+      .catch(() => missing.forEach((id) => requested.current.delete(id))) // try again the next time the list changes
+  }, [messages, notHidden])
 
   // ---- history + live updates ----
   const loadLatest = useCallback(async ({ initial }) => {
@@ -77,7 +104,10 @@ export function useMessages(conversationId, userId) {
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'messages', filter: `conversation_id=eq.${conversationId}` },
-        ({ new: row }) => merge([row]),
+        ({ new: row }) => {
+          merge([row])
+          setOriginals((prev) => (prev.get(row.id) ? new Map(prev).set(row.id, row) : prev)) // a quoted message was edited/deleted
+        },
       )
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
         if (payload?.userId === userId) return
@@ -87,9 +117,12 @@ export function useMessages(conversationId, userId) {
       })
       // Deleted-for-me in another tab of this account: drop it here too.
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_hidden' }, ({ new: r }) => {
-        if (!shown.current.some((m) => m.id === r.message_id)) return
-        hidden.current.add(r.message_id)
-        setMessages((prev) => prev.filter((m) => m.id !== r.message_id))
+        const id = r.message_id
+        setOriginals((prev) => (prev.get(id) ? new Map(prev).set(id, null) : prev)) // an older message only replies here quote
+        if (!shown.current.some((m) => m.id === id)) return
+        hidden.current.add(id)
+        forget(id)
+        setMessages((prev) => prev.filter((m) => m.id !== id))
       })
       .subscribe((s) => {
         joined.current = s === 'SUBSCRIBED'
@@ -112,7 +145,7 @@ export function useMessages(conversationId, userId) {
       urls.forEach((u) => URL.revokeObjectURL(u))
       urls.clear()
     }
-  }, [conversationId, userId, loadLatest, merge])
+  }, [conversationId, userId, loadLatest, merge, forget])
 
   const loadEarlier = useCallback(async () => {
     const oldest = messages.find((m) => !m.pending && !m.failed)
@@ -174,20 +207,23 @@ export function useMessages(conversationId, userId) {
     return id
   }, [conversationId, userId, deliver])
 
-  const sendText = useCallback((text) => enqueue({ content: text, media_type: 'text' }), [enqueue])
+  // Every kind of message can be a reply: pass { replyToId } with the id of the message it quotes.
+  const sendText = useCallback((text, { replyToId = null } = {}) => (
+    enqueue({ content: text, media_type: 'text', reply_to_id: replyToId })
+  ), [enqueue])
 
-  const sendImage = useCallback(({ blob, width, height, mime }, caption = '') => {
+  const sendImage = useCallback(({ blob, width, height, mime }, caption = '', { replyToId = null } = {}) => {
     const localUrl = URL.createObjectURL(blob)
     return enqueue(
-      { content: caption, media_type: 'image', media_mime: mime, media_width: width, media_height: height },
+      { content: caption, media_type: 'image', media_mime: mime, media_width: width, media_height: height, reply_to_id: replyToId },
       { upload: { blob, mime }, localUrl },
     )
   }, [enqueue])
 
-  const sendAudio = useCallback(({ blob, mime, durationMs }) => {
+  const sendAudio = useCallback(({ blob, mime, durationMs }, { replyToId = null } = {}) => {
     const localUrl = URL.createObjectURL(blob)
     return enqueue(
-      { media_type: 'audio', media_mime: mime, media_duration_ms: durationMs },
+      { media_type: 'audio', media_mime: mime, media_duration_ms: durationMs, reply_to_id: replyToId },
       { upload: { blob, mime }, localUrl },
     )
   }, [enqueue])
@@ -214,7 +250,7 @@ export function useMessages(conversationId, userId) {
   const deleteMessage = useCallback(async (id) => {
     const before = shown.current.find((m) => m.id === id)
     if (!before) return
-    patch(id, { deleted_at: new Date().toISOString(), content: null, media_path: null, localUrl: null })
+    patch(id, { deleted_at: new Date().toISOString(), content: null, media_path: null, localUrl: null, reply_to_id: null })
     try {
       await deleteMessageApi(id)
     } catch (e) {
@@ -228,15 +264,16 @@ export function useMessages(conversationId, userId) {
     const before = shown.current.find((m) => m.id === id)
     if (!before) return
     hidden.current.add(id)
+    forget(id)
     setMessages((prev) => prev.filter((m) => m.id !== id))
     try {
       await hideMessageApi(id)
     } catch (e) {
       hidden.current.delete(id)
-      merge([before])
+      merge([before]) // back in the list, so quotes read it from there again
       throw e
     }
-  }, [merge])
+  }, [merge, forget])
 
   const retry = useCallback((id) => deliver(id), [deliver])
   const discard = useCallback((id) => {
@@ -244,5 +281,5 @@ export function useMessages(conversationId, userId) {
     setMessages((prev) => prev.filter((m) => m.id !== id))
   }, [])
 
-  return { messages, status, error, hasMore, loadingMore, loadEarlier, reload: () => loadLatest({ initial: true }), sendText, sendImage, sendAudio, retry, discard, editMessage, deleteMessage, hideMessage, notifyTyping, friendTyping }
+  return { messages, originals, status, error, hasMore, loadingMore, loadEarlier, reload: () => loadLatest({ initial: true }), sendText, sendImage, sendAudio, retry, discard, editMessage, deleteMessage, hideMessage, notifyTyping, friendTyping }
 }

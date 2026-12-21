@@ -113,3 +113,22 @@ export function messagePreview(m) {
   if (m.type === 'audio') return `🎤 Voice message${m.durationMs ? ` (${formatDuration(m.durationMs)})` : ''}`
   return m.content || ''
 }
+
+/**
+ * What a reply shows of the message it quotes (also the "Replying to" bar above the message box).
+ * `original` is the quoted message row; undefined = still being fetched, null = I can't see it
+ * (I deleted it for me). Returns { status: 'ok' | 'loading' | 'unavailable', mine, author, text }.
+ */
+export function quoteSummary(original, { meId, friendName }) {
+  if (original === undefined) return { status: 'loading', mine: false, author: '', text: 'Loading…' }
+  if (original === null) return { status: 'unavailable', mine: false, author: '', text: 'Message unavailable' }
+  const mine = original.sender_id === meId
+  return {
+    status: 'ok',
+    mine,
+    author: mine ? 'You' : friendName,
+    text: messagePreview({
+      type: original.media_type, content: original.content, durationMs: original.media_duration_ms, deleted: Boolean(original.deleted_at),
+    }),
+  }
+}

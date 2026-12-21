@@ -18,13 +18,14 @@ vi.mock('../src/lib/api/messages', () => ({
   insertMessage: vi.fn(),
   uploadChatMedia: vi.fn(),
   fetchMessage: vi.fn(),
+  fetchMessagesByIds: vi.fn(async () => []),
   editMessage: vi.fn(),
   deleteMessage: vi.fn(),
   hideMessage: vi.fn(),
 }))
 
 import { useMessages } from '../src/hooks/useMessages.js'
-import { deleteMessage, editMessage, hideMessage, fetchMessage, fetchMessages, insertMessage, uploadChatMedia } from '../src/lib/api/messages'
+import { deleteMessage, editMessage, hideMessage, fetchMessage, fetchMessages, fetchMessagesByIds, insertMessage, uploadChatMedia } from '../src/lib/api/messages'
 
 // channel.handlers order is the order useMessages registers them
 const [ON_INSERT, ON_UPDATE, ON_TYPING, ON_HIDDEN] = [0, 1, 2, 3]
@@ -376,5 +377,107 @@ describe('reconnecting', () => {
     fetchMessages.mockResolvedValueOnce({ messages: [row('h1'), row('missed', { created_at: '2026-01-01T12:00:00Z' })], hasMore: false })
     await act(async () => { channel.subscribeCb('SUBSCRIBED') })
     expect(fetchMessages).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('replies', () => {
+  it('sends the quoted message id with a text reply, and shows the quote while it is still sending', async () => {
+    const { result } = await setup([row('h1')])
+    const d = deferred()
+    insertMessage.mockReturnValueOnce(d.promise)
+    act(() => { result.current.sendText('sure', { replyToId: 'h1' }) })
+    expect(result.current.messages.find((m) => m.id === 'uuid-1')).toMatchObject({ pending: true, reply_to_id: 'h1' })
+    expect(insertMessage.mock.calls[0][0]).toMatchObject({ content: 'sure', reply_to_id: 'h1' })
+    await act(async () => { d.resolve(row('uuid-1', { sender_id: ME, content: 'sure', reply_to_id: 'h1' })) })
+    expect(result.current.messages.find((m) => m.id === 'uuid-1').reply_to_id).toBe('h1')
+  })
+
+  it('a normal message replies to nothing', async () => {
+    const { result } = await setup()
+    insertMessage.mockResolvedValue(row('uuid-1', { sender_id: ME }))
+    await act(async () => { result.current.sendText('plain') })
+    expect(insertMessage.mock.calls[0][0].reply_to_id).toBeNull()
+  })
+
+  it('photos and voice notes can be replies too', async () => {
+    const { result } = await setup([row('h1')])
+    uploadChatMedia.mockResolvedValue('p')
+    insertMessage.mockResolvedValue(row('x', { sender_id: ME }))
+    await act(async () => { result.current.sendImage({ blob: new Blob(['i']), width: 1, height: 1, mime: 'image/jpeg' }, 'look', { replyToId: 'h1' }) })
+    await act(async () => { result.current.sendAudio({ blob: new Blob(['a']), mime: 'audio/webm', durationMs: 900 }, { replyToId: 'h1' }) })
+    expect(insertMessage.mock.calls.map((c) => [c[0].media_type, c[0].reply_to_id])).toEqual([['image', 'h1'], ['audio', 'h1']])
+  })
+
+  it('fetches quoted messages older than the loaded history once, in one request; ones I cannot see become null', async () => {
+    fetchMessagesByIds.mockResolvedValueOnce([row('old1', { content: 'from last week' })])
+    const { result } = await setup([
+      row('r1', { reply_to_id: 'old1' }),
+      row('r2', { reply_to_id: 'old1', created_at: '2026-01-01T10:01:00Z' }),
+      row('r3', { reply_to_id: 'gone', created_at: '2026-01-01T10:02:00Z' }),
+      row('r4', { reply_to_id: 'r1', created_at: '2026-01-01T10:03:00Z' }), // quotes a loaded message: no fetch
+    ])
+    await waitFor(() => expect(result.current.originals.get('old1')).toMatchObject({ content: 'from last week' }))
+    expect(fetchMessagesByIds).toHaveBeenCalledTimes(1)
+    expect(fetchMessagesByIds.mock.calls[0][0].sort()).toEqual(['gone', 'old1'])
+    expect(result.current.originals.get('gone')).toBeNull()
+    expect(result.current.originals.has('r1')).toBe(false)
+
+    act(() => { channel.handlers[ON_INSERT]({ new: row('r5', { reply_to_id: 'old1', created_at: '2026-01-01T11:00:00Z' }) }) })
+    expect(fetchMessagesByIds).toHaveBeenCalledTimes(1) // already known
+  })
+
+  it('a reply arriving live to an old message fetches that message', async () => {
+    const { result } = await setup()
+    fetchMessagesByIds.mockResolvedValueOnce([row('old9')])
+    act(() => { channel.handlers[ON_INSERT]({ new: row('in-1', { reply_to_id: 'old9', created_at: '2026-01-01T11:00:00Z' }) }) })
+    await waitFor(() => expect(result.current.originals.get('old9')).toBeTruthy())
+    expect(fetchMessagesByIds).toHaveBeenCalledWith(['old9'])
+  })
+
+  it('retries a failed quote fetch the next time the list changes', async () => {
+    fetchMessagesByIds.mockRejectedValueOnce(new Error('offline'))
+    const { result } = await setup([row('r1', { reply_to_id: 'old1' })])
+    await waitFor(() => expect(fetchMessagesByIds).toHaveBeenCalledTimes(1))
+    expect(result.current.originals.has('old1')).toBe(false) // still "loading", not "unavailable"
+
+    fetchMessagesByIds.mockResolvedValueOnce([row('old1')])
+    act(() => { channel.handlers[ON_INSERT]({ new: row('in-1', { created_at: '2026-01-01T11:00:00Z' }) }) })
+    await waitFor(() => expect(result.current.originals.get('old1')).toBeTruthy())
+    expect(fetchMessagesByIds).toHaveBeenCalledTimes(2)
+  })
+
+  it('an edit or delete of a fetched original shows in its quotes', async () => {
+    fetchMessagesByIds.mockResolvedValueOnce([row('old1', { content: 'secret' })])
+    const { result } = await setup([row('r1', { reply_to_id: 'old1' })])
+    await waitFor(() => expect(result.current.originals.get('old1')).toBeTruthy())
+    act(() => { channel.handlers[ON_UPDATE]({ new: row('old1', { content: null, deleted_at: '2026-01-01T12:00:00Z' }) }) })
+    expect(result.current.originals.get('old1')).toMatchObject({ content: null, deleted_at: '2026-01-01T12:00:00Z' })
+  })
+
+  it('deleting the quoted message for me turns its quotes into "unavailable" without asking the server for it again', async () => {
+    const { result } = await setup([row('h1'), row('r1', { reply_to_id: 'h1', created_at: '2026-01-01T10:01:00Z' })])
+    hideMessage.mockResolvedValueOnce()
+    await act(async () => { await result.current.hideMessage('h1') })
+    expect(result.current.originals.get('h1')).toBeNull()
+    expect(fetchMessagesByIds).not.toHaveBeenCalled() // it would come back from a server that hasn't hidden it yet
+  })
+
+  it('the same happens when I delete it for me in another tab, even if it was only quoted here', async () => {
+    fetchMessagesByIds.mockResolvedValueOnce([row('old1')])
+    const { result } = await setup([row('r1', { reply_to_id: 'old1' })])
+    await waitFor(() => expect(result.current.originals.get('old1')).toBeTruthy())
+    act(() => { channel.handlers[ON_HIDDEN]({ new: { message_id: 'old1', user_id: ME } }) })
+    expect(result.current.originals.get('old1')).toBeNull()
+  })
+
+  it('deleting a reply for everyone drops its quote at once, and puts it back if the server refuses', async () => {
+    const { result } = await setup([row('h1'), row('mine', { sender_id: ME, reply_to_id: 'h1', created_at: '2026-01-01T10:01:00Z' })])
+    const server = deferred()
+    deleteMessage.mockReturnValueOnce(server.promise)
+    let done
+    act(() => { done = result.current.deleteMessage('mine').catch(() => {}) })
+    expect(result.current.messages.find((m) => m.id === 'mine').reply_to_id).toBeNull()
+    await act(async () => { server.reject(new Error("Couldn't delete the message.")); await done })
+    expect(result.current.messages.find((m) => m.id === 'mine').reply_to_id).toBe('h1')
   })
 })
