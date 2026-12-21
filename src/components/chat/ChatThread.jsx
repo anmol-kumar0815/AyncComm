@@ -114,6 +114,7 @@ export default function ChatThread({ conversationId, meId, friend }) {
         onReply={startReply}
         reactions={m.reactions}
         onOpenReactions={(id) => setActions({ id, view: 'reactions' })}
+        friendTyping={m.friendTyping}
       />
       <Composer
         key={editing ? `edit-${editing.id}` : 'compose'}

@@ -165,6 +165,20 @@ describe('message info', () => {
 })
 
 describe('header and typing', () => {
+  it('shows the typing bubble in the chat together with the header, and both go when they stop', () => {
+    const { refresh } = mount([msg('a', { sender_id: 'f1' })])
+    const typingBubble = () => document.querySelector('[data-typing-indicator]')
+    expect(typingBubble()).toBeNull()
+    hook.value = { ...m, friendTyping: true }
+    refresh()
+    expect(screen.getByText('typing…')).toBeInTheDocument()
+    expect(within(screen.getByRole('log')).getByText('text a').closest('[data-message-id]').nextElementSibling).toBe(typingBubble())
+    hook.value = { ...m, friendTyping: false }
+    refresh()
+    expect(typingBubble()).toBeNull()
+    expect(screen.queryByText('typing…')).not.toBeInTheDocument()
+  })
+
   it('shows typing… in the header while the friend types, and passes my own typing to the hook', async () => {
     const u = userEvent.setup()
     const { refresh } = mount([msg('a')])

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import MessageBubble from './MessageBubble'
+import TypingIndicator from './TypingIndicator'
 import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
 import { buildTimeline } from '../../lib/messages'
@@ -13,9 +14,10 @@ const EMPTY = new Map()
 
 /**
  * From useMessages: `originals` = quoted messages that aren't in `messages` (older than the loaded
- * history); `reactions` = messageId -> { userId: { emoji, at } }.
+ * history); `reactions` = messageId -> { userId: { emoji, at } }; `friendTyping` shows their typing
+ * bubble at the bottom.
  */
-export default function MessageList({ messages, originals = EMPTY, reactions = EMPTY, meId, friendName, status, error, hasMore, loadingMore, onLoadEarlier, onReload, onRetry, onDiscard, onOpenImage, onOpenActions, onReply, onOpenReactions }) {
+export default function MessageList({ messages, originals = EMPTY, reactions = EMPTY, meId, friendName, status, error, hasMore, loadingMore, onLoadEarlier, onReload, onRetry, onDiscard, onOpenImage, onOpenActions, onReply, onOpenReactions, friendTyping = false }) {
   const listRef = useRef(null)
   const snapshot = useRef({ firstId: null, lastId: null, scrollHeight: 0 })
   const [unseen, setUnseen] = useState(0)
@@ -64,6 +66,15 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
   }, [originals])
 
   useEffect(() => () => clearTimeout(flashTimer.current), [])
+
+  // Their typing bubble appears at the very bottom: bring it into view if the reader is down there,
+  // but never pull someone who scrolled up to read back down. (When their message arrives the bubble
+  // goes in the same update, and the new-message scrolling above takes over.)
+  const typingShown = status === 'ready' && friendTyping
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (typingShown && el && stickToBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [typingShown])
 
   // Tapping a quote: bring the original into view and flash it, like WhatsApp.
   const jumpTo = (id) => {
@@ -148,6 +159,8 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
             />
           ),
         )}
+
+        {typingShown && <TypingIndicator startsRun={!messages.length || messages.at(-1).sender_id === meId} />}
       </div>
 
       {unseen > 0 && (

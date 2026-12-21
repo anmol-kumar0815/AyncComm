@@ -33,3 +33,12 @@
   .animate-slide-up { animation: slide-up .18s ease-out; }
   .animate-pop-in { animation: pop-in .12s ease-out; }
 }
+
+/* The three "typing" dots: each rises and brightens in turn (the delays are set per dot), like WhatsApp's.
+   With reduced motion they only fade in turn, without moving. */
+@keyframes typing-fade { 0%, 60%, 100% { opacity: .35; } 30% { opacity: 1; } }
+@keyframes typing-bounce { 0%, 60%, 100% { transform: translateY(0); opacity: .45; } 30% { transform: translateY(-4px); opacity: 1; } }
+.animate-typing-dot { animation: typing-fade 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: no-preference) {
+  .animate-typing-dot { animation-name: typing-bounce; }
+}
