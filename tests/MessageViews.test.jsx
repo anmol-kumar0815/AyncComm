@@ -154,6 +154,12 @@ describe('MessageList', () => {
     expect(p.onReload).toHaveBeenCalled()
   })
 
+  it('copes with the list becoming empty (e.g. deleting the only message for me)', () => {
+    const { rerender } = render(<MessageList {...props({ messages: [base] })} />)
+    rerender(<MessageList {...props({ messages: [] })} />) // used to crash the chat: no "last message" to look at
+    expect(screen.getByText('No messages yet')).toBeInTheDocument()
+  })
+
   it('shows a spinner while loading, and neither the empty state nor errors', () => {
     render(<MessageList {...props({ status: 'loading' })} />)
     expect(screen.getByLabelText('Loading messages')).toBeInTheDocument()

@@ -38,7 +38,7 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
       el.scrollTop = el.scrollHeight // first paint of a conversation: jump to the latest
     } else if (first !== prev.firstId && last === prev.lastId) {
       el.scrollTop += el.scrollHeight - prev.scrollHeight // older page prepended
-    } else if (last !== prev.lastId) {
+    } else if (last && last !== prev.lastId) { // (last is null when the list was just emptied, e.g. "delete for me" on the only message)
       const mine = messages.at(-1).sender_id === meId
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
       if (mine || nearBottom) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
