@@ -10,11 +10,12 @@ existing project in place (no data is dropped).
 | `001_schema.sql` | Tables (if missing), chat media columns on `messages`, `last_read_at` for unread counts, constraints, indexes, profile-on-signup trigger, realtime publication |
 | `002_functions.sql` | RPCs the app calls: `email_has_password`, `send_friend_request`, `accept_friend_request`, `decline_friend_request`, `get_pending_requests`, `get_or_create_conversation`, `mark_conversation_read`, `get_chat_list` |
 | `003_rls_and_storage.sql` | Turns **Row Level Security on** for every table, with policies; creates the private `chat-media` storage bucket and its access policies |
-| `004_receipts_edit_delete_presence.sql` | Delivered/read timestamps per message, `edit_message` (15-minute window) and `delete_message` (tombstone), `last_seen_at`, richer `get_chat_list`, storage delete policy. Also stops clients forging receipts/timestamps on insert |
+| `004_receipts_edit_delete_presence.sql` | Delivered/read timestamps per message, `edit_message` (15-minute window, removed by `009`) and `delete_message` (tombstone), `last_seen_at`, richer `get_chat_list`, storage delete policy. Also stops clients forging receipts/timestamps on insert |
 | `005_delete_for_me.sql` | `message_hidden` + `hide_message`: "delete for me" hides a message from your view only. RLS hides it from every read; `get_chat_list` skips it for the preview and unread count |
 | `006_password_signup.sql` | Password sign-up: new accounts with a password are marked `has_password` at creation (and existing ones backfilled); `email_has_password` reads the real password record |
 | `007_replies.sql` | Replies: `messages.reply_to_id` points at the quoted message (a pointer, never a copy, so edits and "delete for everyone" show through; `on delete set null`). A trigger only accepts a message from the same conversation. Redefines `delete_message` so a tombstone drops its quote too |
 | `008_reactions.sql` | Emoji reactions: `message_reactions` (one per person per message; taking one off sets `emoji` to NULL so Realtime only ever sends RLS-checked updates), readable by the conversation's members, written only through `react_to_message`. Redefines `delete_message` so deleting for everyone also clears reactions. Adds the table to Realtime |
+| `009_edit_without_time_limit.sql` | Redefines `edit_message` without the 15-minute window: you can edit your own text message at any age |
 | `add_has_password.sql` | Older one-off; already covered by `001`. Safe to skip |
 
 Dev data: run `seed.sql` (repo root) after the migrations to create the

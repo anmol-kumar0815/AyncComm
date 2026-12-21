@@ -244,11 +244,11 @@ describe('editing and deleting my messages', () => {
     expect(editMessage).toHaveBeenCalledWith('mine', 'fixed')
   })
 
-  it('puts the old text back and reports why if the server refuses (e.g. window passed)', async () => {
+  it('puts the old text back and reports why if the server refuses (e.g. deleted meanwhile)', async () => {
     const { result } = await setup([mine()])
-    editMessage.mockRejectedValueOnce(new Error('You can only edit a message within 15 minutes of sending it.'))
+    editMessage.mockRejectedValueOnce(new Error("This message can't be edited."))
     await act(async () => {
-      await expect(result.current.editMessage('mine', 'too late')).rejects.toThrow(/15 minutes/)
+      await expect(result.current.editMessage('mine', 'too late')).rejects.toThrow(/can't be edited/)
     })
     expect(result.current.messages[0]).toMatchObject({ content: 'original' })
     expect(result.current.messages[0].edited_at).toBeUndefined()

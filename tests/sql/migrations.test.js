@@ -12,7 +12,7 @@ import path from 'node:path'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sql = (rel) => readFileSync(path.join(root, rel), 'utf8')
-const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies', '008_reactions'].map((n) => `migrations/${n}.sql`)
+const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies', '008_reactions', '009_edit_without_time_limit'].map((n) => `migrations/${n}.sql`)
 
 const A = '00000000-0000-0000-0000-00000000000a'
 const B = '00000000-0000-0000-0000-00000000000b'
@@ -296,7 +296,7 @@ describe.each([
       expect(await one('select content from messages where id = $1', [ping])).toBe('ping!')
     })
 
-    it("refuses edits that aren't yours, aren't text, are blank/too long, or are too old", async () => {
+    it("refuses edits that aren't yours, aren't text, or are blank/too long, but not old ones", async () => {
       await as(B, 'bob@example.com')
       await denied('select * from edit_message($1, $2)', [ping, "bob's edit"]) // someone else's message
 
@@ -306,16 +306,12 @@ describe.each([
       await denied('select * from edit_message($1, $2)', [ping, '   '])
       await denied('select * from edit_message($1, $2)', [ping, 'x'.repeat(4001)])
 
-      await admin()
-      await q(`update messages set created_at = now() - interval '16 minutes' where id = $1`, [ping])
-      await as(A, 'alice@example.com')
-      await expect(db.query('select * from edit_message($1, $2)', [ping, 'too late'])).rejects.toThrow(/edit_window_passed/)
       expect(await one('select content from messages where id = $1', [ping])).toBe('ping!')
 
       await admin()
-      await q(`update messages set created_at = now() - interval '14 minutes' where id = $1`, [ping])
+      await q(`update messages set created_at = now() - interval '30 days' where id = $1`, [ping])
       await as(A, 'alice@example.com')
-      expect(await one('select content from edit_message($1, $2)', [ping, 'just in time'])).toBe('just in time')
+      expect(await one('select content from edit_message($1, $2)', [ping, 'edited a month later'])).toBe('edited a month later')
     })
 
     it('deletes for everyone: clears content and media, keeps the row, returns the file to remove', async () => {

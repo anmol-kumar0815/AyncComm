@@ -6,12 +6,12 @@ import { Spinner } from '../ui/spinner'
 import ReactionBar from './ReactionBar'
 import Ticks from './Ticks'
 import { formatDateTime, messagePreview } from '../../lib/format'
-import { canDelete, canEdit, canReact, canReply, editMinutesLeft } from '../../lib/receipts'
+import { canDelete, canEdit, canReact, canReply } from '../../lib/receipts'
 
 /**
  * The message sheet (long press on a phone, the arrow or React button on a computer): reactions on
  * top, then reply (the keyboard/mouse way to do swipe-to-reply), copy, info (mine: sent / delivered /
- * read times), edit (mine, recent), and delete. Delete asks which kind: for everyone (mine only) or
+ * read times), edit (mine, text), and delete. Delete asks which kind: for everyone (mine only) or
  * just for me (any message). `initialView="reactions"` opens on who reacted with what (tapping the
  * pill under a bubble). Mounted only while open. It receives the *live* message and reactions, so
  * the views update in place (e.g. the recipient reads it while you're looking).
@@ -61,7 +61,7 @@ export default function MessageActionsDialog({ message, meId, friendName, reacti
           {mine && !deleted && <li><Row icon={Info} onClick={() => setView('info')}>Message info</Row></li>}
           {editable && (
             <li>
-              <Row icon={Pencil} onClick={() => { onEdit(message.id); onClose() }} hint={`${editMinutesLeft(message)} min left`}>
+              <Row icon={Pencil} onClick={() => { onEdit(message.id); onClose() }}>
                 Edit message
               </Row>
             </li>
@@ -124,7 +124,7 @@ export default function MessageActionsDialog({ message, meId, friendName, reacti
   )
 }
 
-function Row({ icon: Icon, children, onClick, danger, hint }) {
+function Row({ icon: Icon, children, onClick, danger }) {
   return (
     <button
       type="button"
@@ -133,7 +133,6 @@ function Row({ icon: Icon, children, onClick, danger, hint }) {
     >
       <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
       <span className="flex-1">{children}</span>
-      {hint && <span className="text-xs font-normal text-gray-500">{hint}</span>}
     </button>
   )
 }

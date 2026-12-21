@@ -3,8 +3,7 @@ export function friendlyError(error, fallback = 'Something went wrong. Please tr
   if (!error) return fallback
   const msg = String(error.message || '')
 
-  // codes raised by the database functions (migration 004)
-  if (/edit_window_passed/.test(msg)) return 'You can only edit a message within 15 minutes of sending it.'
+  // codes raised by the database functions (migrations 004 and 009)
   if (/not_editable/.test(msg)) return "This message can't be edited."
   if (/message_not_found/.test(msg)) return 'That message no longer exists.'
   if (/invalid_content/.test(msg)) return 'A message must be between 1 and 4000 characters.'

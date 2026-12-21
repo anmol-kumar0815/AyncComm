@@ -23,7 +23,8 @@ Then, once per Supabase project, in **Dashboard -> SQL Editor** run, in order:
 6. `migrations/006_password_signup.sql`
 7. `migrations/007_replies.sql`
 8. `migrations/008_reactions.sql`
-9. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
+9. `migrations/009_edit_without_time_limit.sql`
+10. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
 
 (Details and what each file does: [`migrations/README.md`](migrations/README.md). They are idempotent and
 upgrade an existing project in place.)
@@ -91,7 +92,7 @@ builds for real and fails if any seeded credential appears in the production bun
   the chat while the tab was visible). Tap the small arrow beside any of your messages -> **Message info** for the
   exact sent / delivered / read times.
 - **Edit / delete:** the same arrow (it also appears on the other person's messages) offers **Edit** (your own text,
-  within 15 minutes; enforced by the database) and **Delete**, which asks which kind:
+  at any time, no time limit) and **Delete**, which asks which kind:
   - **Delete for everyone** (your own messages): it becomes "This message was deleted" for both of you and its photo
     or voice file is removed from storage.
   - **Delete for me** (any message, including the other person's and "deleted" placeholders): it disappears from your
@@ -152,7 +153,7 @@ Voice notes need **HTTPS** (browsers only expose the microphone on secure origin
 
 Supabase is the backend only; the built app (`dist/`) goes on any static host.
 
-1. **New Supabase project for production** (keep dev separate). SQL Editor: run `migrations/001`-`008` in order. **Do not run `seed.sql`.**
+1. **New Supabase project for production** (keep dev separate). SQL Editor: run `migrations/001`-`009` in order. **Do not run `seed.sql`.**
 2. **Authentication -> Sign In / Providers -> Email:** **Enable Email provider ON**, Confirm email **OFF**, minimum password length **8**. (No SMTP or email provider is needed.)
 3. **Host the frontend** (Vercel / Netlify / Cloudflare Pages): build command `npm run build`, output directory `dist`, environment variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from the *production* project (Project Settings -> API). Never set `service_role` anywhere in the frontend, and don't set any `VITE_DEV_*` variables.
 4. Open the live URL and run the manual QA checklist below.
@@ -192,7 +193,7 @@ Storage). Use the checklist below after setting up a project.
 - [ ] A third account can't see Alice and Bob's messages or media (RLS/storage).
 - [ ] Ticks: send while the other tab is closed -> one tick; open their app -> two grey; open the chat -> two green, live.
 - [ ] Message info shows plausible sent / delivered / read times and updates while open.
-- [ ] Edit a message: other side sees the new text and "edited" without reloading; after 15 minutes Edit is gone (and a stale tab's attempt is refused).
+- [ ] Edit a message: other side sees the new text and "edited" without reloading; an old message (from yesterday or earlier) can still be edited.
 - [ ] Delete a text, a photo and a voice note: other side sees the tombstone; the file is gone from the `chat-media` bucket.
 - [ ] Delete for me (yours and theirs): gone for you, still there for the other person; reload and a second tab of the same account agree; the chat-list preview and unread badge don't show it.
 - [ ] Reply on a phone (iPhone Safari **and** Android Chrome): swiping a message right reveals the arrow and opens the reply bar with the keyboard; a short swipe, a sideways drift while scrolling, and dragging a voice note's seek bar don't. Swiping a photo doesn't also open it. Pinch-zoom still works.

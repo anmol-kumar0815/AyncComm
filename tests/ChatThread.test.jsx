@@ -64,11 +64,11 @@ describe('edit flow', () => {
 
   it('tells the user when the server refuses the edit', async () => {
     const u = userEvent.setup()
-    mount([msg('a')], { editMessage: vi.fn(async () => { throw new Error('You can only edit a message within 15 minutes of sending it.') }) })
+    mount([msg('a')], { editMessage: vi.fn(async () => { throw new Error("This message can't be edited.") }) })
     await openOptions(u, 'text a')
     await u.click(screen.getByRole('button', { name: /Edit message/ }))
     await u.type(await screen.findByLabelText('Edit message'), 'x{Enter}')
-    expect(await screen.findByRole('alert')).toHaveTextContent('within 15 minutes')
+    expect(await screen.findByRole('alert')).toHaveTextContent("can't be edited")
   })
 
   it('cancelling leaves the message and the normal draft alone', async () => {

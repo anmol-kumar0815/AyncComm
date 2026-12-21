@@ -100,18 +100,17 @@ describe('MessageActionsDialog', () => {
   }
   beforeEach(() => vi.clearAllMocks())
 
-  it('offers info, edit (with the time left) and delete for a fresh text message', () => {
+  it('offers info, edit and delete for a text message', () => {
     open()
     expect(screen.getByRole('button', { name: /Message info/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Edit message/ })).toHaveTextContent('13 min left')
+    expect(screen.getByRole('button', { name: /Edit message/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
     expect(screen.getByText('see you at 6')).toBeInTheDocument()
   })
 
-  it('hides Edit once the 15 minutes are over, but still allows delete', () => {
-    open({ created_at: new Date(NOW - 20 * 60_000).toISOString() })
-    expect(screen.queryByRole('button', { name: /Edit message/ })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+  it('still offers Edit on an old message (there is no time limit)', () => {
+    open({ created_at: new Date(NOW - 3 * 24 * 60 * 60_000).toISOString() })
+    expect(screen.getByRole('button', { name: /Edit message/ })).toBeInTheDocument()
   })
 
   it('hides Edit for photos and voice notes', () => {

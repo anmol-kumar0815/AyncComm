@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { canDelete, canEdit, editMinutesLeft, EDIT_WINDOW_MS, receiptState } from '../src/lib/receipts.js'
+import { canDelete, canEdit, receiptState } from '../src/lib/receipts.js'
 import { formatDateTime, formatLastSeen, presenceLabel, messagePreview } from '../src/lib/format.js'
 import { applyMessageUpdate } from '../src/lib/chatList.js'
 import { friendlyError } from '../src/lib/api/errors.js'
@@ -24,31 +24,26 @@ describe('receiptState', () => {
 })
 
 describe('canEdit / canDelete', () => {
-  it('allows editing your own recent text message', () => {
-    expect(canEdit(msg(), 'me', now)).toBe(true)
+  it('allows editing your own text message', () => {
+    expect(canEdit(msg(), 'me')).toBe(true)
   })
-  it('stops exactly at the 15-minute window', () => {
-    expect(canEdit(msg({ created_at: new Date(now - EDIT_WINDOW_MS + 1000).toISOString() }), 'me', now)).toBe(true)
-    expect(canEdit(msg({ created_at: new Date(now - EDIT_WINDOW_MS).toISOString() }), 'me', now)).toBe(false)
+  it('has no time limit', () => {
+    expect(canEdit(msg({ created_at: new Date(now - 16 * 60_000).toISOString() }), 'me')).toBe(true)
+    expect(canEdit(msg({ created_at: '2020-01-01T00:00:00Z' }), 'me')).toBe(true)
   })
   it("never lets you edit someone else's, media, deleted or unsent messages", () => {
-    expect(canEdit(msg({ sender_id: 'them' }), 'me', now)).toBe(false)
-    expect(canEdit(msg({ media_type: 'image' }), 'me', now)).toBe(false)
-    expect(canEdit(msg({ media_type: 'audio' }), 'me', now)).toBe(false)
-    expect(canEdit(msg({ deleted_at: 'x' }), 'me', now)).toBe(false)
-    expect(canEdit(msg({ pending: true }), 'me', now)).toBe(false)
-    expect(canEdit(msg({ failed: true }), 'me', now)).toBe(false)
+    expect(canEdit(msg({ sender_id: 'them' }), 'me')).toBe(false)
+    expect(canEdit(msg({ media_type: 'image' }), 'me')).toBe(false)
+    expect(canEdit(msg({ media_type: 'audio' }), 'me')).toBe(false)
+    expect(canEdit(msg({ deleted_at: 'x' }), 'me')).toBe(false)
+    expect(canEdit(msg({ pending: true }), 'me')).toBe(false)
+    expect(canEdit(msg({ failed: true }), 'me')).toBe(false)
   })
   it('lets you delete any of your own settled messages, at any age', () => {
     expect(canDelete(msg({ created_at: '2020-01-01T00:00:00Z', media_type: 'image' }), 'me')).toBe(true)
     expect(canDelete(msg({ sender_id: 'them' }), 'me')).toBe(false)
     expect(canDelete(msg({ deleted_at: 'x' }), 'me')).toBe(false)
     expect(canDelete(msg({ pending: true }), 'me')).toBe(false)
-  })
-  it('reports minutes left, never 0 while still editable', () => {
-    expect(editMinutesLeft(msg({ created_at: new Date(now - 60_000).toISOString() }), now)).toBe(14)
-    expect(editMinutesLeft(msg({ created_at: new Date(now - EDIT_WINDOW_MS + 5_000).toISOString() }), now)).toBe(1)
-    expect(editMinutesLeft(msg({ created_at: new Date(now - EDIT_WINDOW_MS - 1).toISOString() }), now)).toBe(0)
   })
 })
 
@@ -139,7 +134,6 @@ describe('friendlyError for closed signups', () => {
 
 describe('friendlyError for message functions', () => {
   it.each([
-    ['edit_window_passed', /15 minutes/],
     ['not_editable', /can't be edited/],
     ['message_not_found', /no longer exists/],
     ['invalid_content', /1 and 4000/],
