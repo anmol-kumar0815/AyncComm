@@ -2,8 +2,9 @@ import { supabase } from '../supabase'
 import { friendlyError } from './errors'
 
 /**
- * One entry per friend: { friendId, email, name, conversationId|null,
+ * One entry per friend: { friendId, email, name, nickname|null, profileName, conversationId|null,
  * last: { id, type, content, senderId, durationMs, at } | null, unread }
+ * `name` is what to show: your nickname for them if you gave one, else their own name (`profileName`).
  */
 export async function fetchChatList() {
   const { data, error } = await supabase.rpc('get_chat_list')
@@ -12,6 +13,8 @@ export async function fetchChatList() {
     friendId: r.friend_id,
     email: r.friend_email,
     name: r.friend_name,
+    nickname: r.friend_nickname ?? null,
+    profileName: r.friend_profile_name ?? r.friend_name,
     conversationId: r.conversation_id,
     last: r.last_message_id
       ? {

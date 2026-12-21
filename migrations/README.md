@@ -16,6 +16,7 @@ existing project in place (no data is dropped).
 | `007_replies.sql` | Replies: `messages.reply_to_id` points at the quoted message (a pointer, never a copy, so edits and "delete for everyone" show through; `on delete set null`). A trigger only accepts a message from the same conversation. Redefines `delete_message` so a tombstone drops its quote too |
 | `008_reactions.sql` | Emoji reactions: `message_reactions` (one per person per message; taking one off sets `emoji` to NULL so Realtime only ever sends RLS-checked updates), readable by the conversation's members, written only through `react_to_message`. Redefines `delete_message` so deleting for everyone also clears reactions. Adds the table to Realtime |
 | `009_edit_without_time_limit.sql` | Redefines `edit_message` without the 15-minute window: you can edit your own text message at any age |
+| `010_nicknames.sql` | Nicknames: `contact_nicknames` (one per person per friend, readable only by its owner; removing one sets `nickname` to NULL so Realtime only sends RLS-checked updates), written only through `set_contact_nickname` (friends only, up to 60 characters). Redefines `get_chat_list` so `friend_name` is your nickname for them when you gave one, plus `friend_nickname` / `friend_profile_name`. Adds the table to Realtime |
 | `add_has_password.sql` | Older one-off; already covered by `001`. Safe to skip |
 
 Dev data: run `seed.sql` (repo root) after the migrations to create the

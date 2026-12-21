@@ -20,12 +20,13 @@ vi.mock('../src/lib/api/friends', () => ({
   fetchPendingRequests: vi.fn(),
   acceptFriendRequest: vi.fn(async () => {}),
   declineFriendRequest: vi.fn(async () => {}),
+  setContactNickname: vi.fn(),
 }))
 
 import { ChatsProvider } from '../src/hooks/ChatsProvider.jsx'
 import { useChats, usePresence } from '../src/hooks/chatsContext.js'
 import { fetchChatList, markMessagesDelivered, touchLastSeen } from '../src/lib/api/chats'
-import { acceptFriendRequest, fetchPendingRequests } from '../src/lib/api/friends'
+import { acceptFriendRequest, fetchPendingRequests, setContactNickname } from '../src/lib/api/friends'
 
 const chat = (name, over = {}) => ({ friendId: name, name, email: `${name}@x.co`, conversationId: `c-${name}`, last: null, unread: 0, ...over })
 const wrapper = ({ children }) => <ChatsProvider userId="me">{children}</ChatsProvider>
@@ -126,11 +127,46 @@ describe('ChatsProvider', () => {
     await waitFor(() => expect(result.current.requests).toHaveLength(1)) // refetch restored it
   })
 
+  describe('nicknames', () => {
+    const named = () => [chat('amy', { profileName: 'amy' }), chat('bob', { profileName: 'bob' })]
+
+    it('renames the friend everywhere at once (no refetch) and re-sorts; removing it brings their own name back', async () => {
+      const { result } = await setup(named())
+      setContactNickname.mockResolvedValueOnce('Aaron')
+      await act(async () => { await result.current.setNickname('bob', ' Aaron ') })
+      expect(setContactNickname).toHaveBeenCalledWith('bob', ' Aaron ')
+      expect(result.current.chats.map((c) => c.name)).toEqual(['Aaron', 'amy'])
+      expect(result.current.chats[0]).toMatchObject({ friendId: 'bob', nickname: 'Aaron', profileName: 'bob' })
+
+      setContactNickname.mockResolvedValueOnce(null)
+      await act(async () => { await result.current.setNickname('bob', null) })
+      expect(result.current.chats.map((c) => c.name)).toEqual(['amy', 'bob'])
+      expect(result.current.chats[1].nickname).toBeNull()
+      expect(fetchChatList).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves the list alone and passes the error on if saving fails', async () => {
+      const { result } = await setup(named())
+      setContactNickname.mockRejectedValueOnce(new Error("Couldn't save the nickname."))
+      await act(async () => {
+        await expect(result.current.setNickname('bob', 'Aaron')).rejects.toThrow(/save the nickname/)
+      })
+      expect(result.current.chats.map((c) => c.name)).toEqual(['amy', 'bob'])
+    })
+
+    it('refetches when a nickname is changed in another tab or device', async () => {
+      await setup()
+      expect(fetchChatList).toHaveBeenCalledTimes(1)
+      act(() => inbox().handlers['postgres_changes:*:contact_nicknames']({}))
+      await waitFor(() => expect(fetchChatList).toHaveBeenCalledTimes(2))
+    })
+  })
+
   it('keeps action functions stable across updates, so effects that depend on them do not re-run', async () => {
     const { result } = await setup()
     const before = { ...result.current }
     act(() => onMessage('INSERT', { new: incoming('c-bob', 'bob', 'm1') })) // state changes
-    for (const k of ['setActiveConversation', 'markReadLocal', 'setConversationId', 'acceptRequest', 'declineRequest', 'refresh']) {
+    for (const k of ['setActiveConversation', 'markReadLocal', 'setConversationId', 'acceptRequest', 'declineRequest', 'setNickname', 'refresh']) {
       expect(result.current[k], k).toBe(before[k])
     }
   })

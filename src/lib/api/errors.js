@@ -10,6 +10,8 @@ export function friendlyError(error, fallback = 'Something went wrong. Please tr
   if (/not_reactable/.test(msg)) return "You can't react to a deleted message." // migration 008
   if (/invalid_reaction/.test(msg)) return 'A reaction has to be an emoji.'
   if (/invalid_reply/.test(msg)) return "The message you're replying to isn't in this chat any more." // migration 007
+  if (/not_a_contact/.test(msg)) return 'You can only give a nickname to someone in your friends list.' // migration 010
+  if (/invalid_nickname/.test(msg)) return 'A nickname can be at most 60 characters.'
   const code = error.code || error.error_code || ''
 
   if (code === 'email_provider_disabled' || /email (sign-?ups?|logins?) (are|is) disabled/i.test(msg)) {

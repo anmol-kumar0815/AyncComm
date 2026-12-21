@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { fetchChatList, markMessagesDelivered, touchLastSeen } from '../lib/api/chats'
 import { ChatsContext } from './chatsContext'
 import { applyIncomingMessage, applyMessageUpdate, sortChats } from '../lib/chatList'
-import { acceptFriendRequest, declineFriendRequest, fetchPendingRequests } from '../lib/api/friends'
+import { acceptFriendRequest, declineFriendRequest, fetchPendingRequests, setContactNickname } from '../lib/api/friends'
 
 export function ChatsProvider({ userId, children }) {
   const [chats, setChats] = useState([])
@@ -69,6 +69,7 @@ export function ChatsProvider({ userId, children }) {
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests' }, refreshSoon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friends' }, refreshSoon)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'contact_nicknames' }, refreshSoon) // set in another tab
       .subscribe((s) => {
         if (s !== 'SUBSCRIBED') return
         if (firstSubscribe) firstSubscribe = false
@@ -140,13 +141,18 @@ export function ChatsProvider({ userId, children }) {
     setRequests((r) => r.filter((x) => x.id !== req.id))
     try { await declineFriendRequest(req.id) } finally { refresh() }
   }, [refresh])
+  // Your nickname for a friend (null removes it). Shown everywhere at once, no refetch needed.
+  const setNickname = useCallback(async (friendId, nickname) => {
+    const saved = await setContactNickname(friendId, nickname)
+    setChats((prev) => sortChats(prev.map((c) => (c.friendId === friendId ? { ...c, nickname: saved, name: saved || c.profileName } : c))))
+  }, [])
 
   const value = useMemo(
     () => ({
       chats, requests, status, error, totalUnread, refresh, onlineIds, wentOffline,
-      setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest,
+      setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest, setNickname,
     }),
-    [chats, requests, status, error, totalUnread, refresh, onlineIds, wentOffline, setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest],
+    [chats, requests, status, error, totalUnread, refresh, onlineIds, wentOffline, setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest, setNickname],
   )
 
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>

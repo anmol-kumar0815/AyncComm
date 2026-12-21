@@ -24,7 +24,8 @@ Then, once per Supabase project, in **Dashboard -> SQL Editor** run, in order:
 7. `migrations/007_replies.sql`
 8. `migrations/008_reactions.sql`
 9. `migrations/009_edit_without_time_limit.sql`
-10. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
+10. `migrations/010_nicknames.sql`
+11. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
 
 (Details and what each file does: [`migrations/README.md`](migrations/README.md). They are idempotent and
 upgrade an existing project in place.)
@@ -117,6 +118,10 @@ builds for real and fails if any seeded credential appears in the production bun
 - **Typing bubble:** while they type, a bubble with three bouncing dots also sits at the bottom of the chat, like WhatsApp's
   (it just fades if your device asks for reduced motion). If you're at the bottom it scrolls into view; if you've scrolled up
   to read, it waits there without moving you. Their message replaces it when it arrives.
+- **Nicknames:** tap a friend's name (or photo) at the top of the chat to open **Contact info** and give them a
+  nickname. Only you see it, and your app then shows *only* the nickname, everywhere: the chat list (and its search),
+  the chat header, replies, reactions and message info. Clear the field or tap **Remove nickname** to go back to the
+  name they chose. It follows you to your other tabs and devices.
 
 ### App lock (optional)
 
@@ -153,7 +158,7 @@ Voice notes need **HTTPS** (browsers only expose the microphone on secure origin
 
 Supabase is the backend only; the built app (`dist/`) goes on any static host.
 
-1. **New Supabase project for production** (keep dev separate). SQL Editor: run `migrations/001`-`009` in order. **Do not run `seed.sql`.**
+1. **New Supabase project for production** (keep dev separate). SQL Editor: run `migrations/001`-`010` in order. **Do not run `seed.sql`.**
 2. **Authentication -> Sign In / Providers -> Email:** **Enable Email provider ON**, Confirm email **OFF**, minimum password length **8**. (No SMTP or email provider is needed.)
 3. **Host the frontend** (Vercel / Netlify / Cloudflare Pages): build command `npm run build`, output directory `dist`, environment variables `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` from the *production* project (Project Settings -> API). Never set `service_role` anywhere in the frontend, and don't set any `VITE_DEV_*` variables.
 4. Open the live URL and run the manual QA checklist below.
@@ -201,6 +206,7 @@ Storage). Use the checklist below after setting up a project.
 - [ ] Reactions on a phone (iPhone Safari **and** Android Chrome): long-pressing a message opens the sheet (no text selection, no system menu, and the sheet stays open when you lift your finger); a short tap, scrolling and swiping don't open it. Long-pressing a photo doesn't also open the photo.
 - [ ] React from both sides: the pill appears live on the other screen; change and remove a reaction (tap the same emoji again, or tap yours in the pill's list); use **+** for another emoji. Delete the message for everyone: its reactions go. Reload: reactions are still there. Copy puts the text on the clipboard.
 - [ ] Status line: `typing…` appears while the other person types and disappears when they stop or send; `online` while their tab is in front; switching tabs shows `last seen` shortly after.
+- [ ] Nickname: tap the name in the chat header, set a nickname: the header, chat list, search, reply quotes, reactions list and Message info all show it, and the friend's own screen still shows your real name for them (they can't see it). A second tab of your account picks it up without reloading. Remove it: their own name comes back everywhere.
 - [ ] Typing bubble: the three dots bounce at the bottom of the chat while the other person types, and their message takes its place when sent. Scrolled up, it doesn't pull you down. With "Reduce motion" on (macOS/iOS Accessibility), the dots fade instead of bouncing.
 
 ## Project layout

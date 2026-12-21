@@ -12,7 +12,7 @@ import path from 'node:path'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sql = (rel) => readFileSync(path.join(root, rel), 'utf8')
-const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies', '008_reactions', '009_edit_without_time_limit'].map((n) => `migrations/${n}.sql`)
+const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies', '008_reactions', '009_edit_without_time_limit', '010_nicknames'].map((n) => `migrations/${n}.sql`)
 
 const A = '00000000-0000-0000-0000-00000000000a'
 const B = '00000000-0000-0000-0000-00000000000b'
@@ -699,6 +699,106 @@ describe.each([
     it('is published for realtime', async () => {
       await admin()
       expect(await one(`select count(*)::int from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'message_reactions'`)).toBe(1)
+    })
+  })
+
+  // ---------------------------------------------------------------------------
+  // 010: nicknames
+  // ---------------------------------------------------------------------------
+  describe('nicknames', () => {
+    const EMAIL = { [A]: 'alice@example.com', [B]: 'bob@example.com', [C]: 'carol@example.com', [D]: 'dave@example.com' }
+    const nick = async (who, contact, nickname) => {
+      await as(who, EMAIL[who])
+      return one('select set_contact_nickname($1, $2)', [contact, nickname])
+    }
+    const listed = async (who, friendEmail) => {
+      await as(who, EMAIL[who])
+      const [row] = await q('select friend_name, friend_nickname, friend_profile_name from get_chat_list() where friend_email = $1', [friendEmail])
+      return row
+    }
+
+    it('shows your nickname for a friend as their name in your chat list, and keeps their own name alongside', async () => {
+      expect(await listed(A, 'bob@example.com')).toEqual({ friend_name: 'bob', friend_nickname: null, friend_profile_name: 'bob' })
+      expect(await nick(A, B, 'Bobby')).toBe('Bobby')
+      expect(await listed(A, 'bob@example.com')).toEqual({ friend_name: 'Bobby', friend_nickname: 'Bobby', friend_profile_name: 'bob' })
+    })
+
+    it('is private: the friend, and everyone else, still see the real name and cannot read it', async () => {
+      expect(await listed(B, 'alice@example.com')).toEqual({ friend_name: 'Alice', friend_nickname: null, friend_profile_name: 'Alice' })
+      await as(B, EMAIL[B])
+      expect(await one('select count(*)::int from contact_nicknames')).toBe(0) // Alice's nickname for him is hidden from Bob
+      await as(C, EMAIL[C])
+      expect(await one('select count(*)::int from contact_nicknames')).toBe(0)
+      await as(A, EMAIL[A])
+      expect(await q('select contact_id, nickname from contact_nicknames')).toEqual([{ contact_id: B, nickname: 'Bobby' }])
+      await anon()
+      await denied('select * from contact_nicknames')
+      await denied('select set_contact_nickname($1, $2)', [B, 'x'])
+    })
+
+    it('each person keeps their own nicknames: both sides can name each other independently', async () => {
+      expect(await nick(B, A, 'Ali')).toBe('Ali')
+      expect(await listed(B, 'alice@example.com')).toMatchObject({ friend_name: 'Ali' })
+      expect(await listed(A, 'bob@example.com')).toMatchObject({ friend_name: 'Bobby' })
+    })
+
+    it('a new nickname replaces the old one; tidies whitespace; blank or null removes it (row kept, so realtime sends no DELETE)', async () => {
+      expect(await nick(A, B, '  Bob   the\n builder ')).toBe('Bob the builder')
+      expect(await listed(A, 'bob@example.com')).toMatchObject({ friend_name: 'Bob the builder' })
+      expect(await nick(A, B, '   ')).toBe(null)
+      expect(await listed(A, 'bob@example.com')).toEqual({ friend_name: 'bob', friend_nickname: null, friend_profile_name: 'bob' })
+      await admin()
+      expect(await q('select nickname from contact_nicknames where owner_id = $1 and contact_id = $2', [A, B])).toEqual([{ nickname: null }])
+      expect(await nick(A, B, null)).toBe(null) // removing again is fine
+      expect(await nick(A, B, 'Bobby')).toBe('Bobby') // and it can come back
+    })
+
+    it('allows up to 60 characters', async () => {
+      expect(await nick(A, C, 'x'.repeat(60))).toBe('x'.repeat(60))
+      await as(A, EMAIL[A])
+      await expect(db.query('select set_contact_nickname($1, $2)', [C, 'x'.repeat(61)])).rejects.toThrow(/invalid_nickname/)
+      expect(await listed(A, 'carol@example.com')).toMatchObject({ friend_nickname: 'x'.repeat(60) }) // unchanged
+    })
+
+    it('only for your friends, never yourself or a stranger', async () => {
+      await as(A, EMAIL[A])
+      await expect(db.query('select set_contact_nickname($1, $2)', [D, 'Dave'])).rejects.toThrow(/not_a_contact/) // invited, never accepted
+      await expect(db.query('select set_contact_nickname($1, $2)', [A, 'Me'])).rejects.toThrow(/not_a_contact/)
+      await expect(db.query('select set_contact_nickname($1, $2)', ['00000000-0000-0000-0000-0000000000ff', 'Ghost'])).rejects.toThrow(/not_a_contact/)
+      await as(C, EMAIL[C])
+      await expect(db.query('select set_contact_nickname($1, $2)', [B, 'Bob'])).rejects.toThrow(/not_a_contact/) // Alice's friend, not Carol's
+    })
+
+    it('nobody can write nicknames directly, not even their own', async () => {
+      await as(A, EMAIL[A])
+      await denied(`insert into contact_nicknames (owner_id, contact_id, nickname) values (auth.uid(), $1, 'Cee')`, [C])
+      await denied(`update contact_nicknames set nickname = 'hacked' where contact_id = $1`, [B])
+      await denied('delete from contact_nicknames')
+      await admin()
+      await denied(`insert into contact_nicknames (owner_id, contact_id, nickname) values ($1, $2, ' padded ')`, [C, A]) // the table rule too
+      await denied(`insert into contact_nicknames (owner_id, contact_id, nickname) values ($1, $1, 'me')`, [C])
+    })
+
+    it('sorts friends you have not talked to yet by the nickname', async () => {
+      const G = '00000000-0000-0000-0000-0000000000f1'
+      const H = '00000000-0000-0000-0000-0000000000f2'
+      await admin()
+      await db.query(`insert into auth.users (id, email) values ($1, 'gina@example.com'), ($2, 'hank@example.com')`, [G, H])
+      await q('insert into friends (user_id, friend_id) values ($1, $2), ($1, $3)', [A, G, H])
+      const silent = async () => {
+        await as(A, EMAIL[A])
+        return (await q('select friend_name from get_chat_list() where friend_id in ($1, $2)', [G, H])).map((r) => r.friend_name)
+      }
+      expect(await silent()).toEqual(['gina', 'hank'])
+      await nick(A, H, 'Aaron')
+      expect(await silent()).toEqual(['Aaron', 'gina'])
+      await nick(A, G, 'Zed')
+      expect(await silent()).toEqual(['Aaron', 'Zed'])
+    })
+
+    it('is published for realtime', async () => {
+      await admin()
+      expect(await one(`select count(*)::int from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'contact_nicknames'`)).toBe(1)
     })
   })
 })

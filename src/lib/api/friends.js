@@ -38,3 +38,13 @@ export async function fetchPendingRequests() {
     sender: { id: r.sender_id, email: r.sender_email, name: r.sender_name },
   }))
 }
+
+/**
+ * Your own name for a friend (only you see it). Blank or null removes it.
+ * @returns {Promise<string|null>} the nickname as saved (trimmed), or null
+ */
+export async function setContactNickname(friendId, nickname) {
+  const { data, error } = await supabase.rpc('set_contact_nickname', { p_contact_id: friendId, p_nickname: nickname ?? null })
+  if (error) throw new Error(friendlyError(error, "Couldn't save the nickname."))
+  return data ?? null
+}

@@ -67,7 +67,7 @@ export default function SettingsDialog({ open, onClose, user, profile, onProfile
         <div>
           <label htmlFor="display-name" className="mb-1.5 block text-sm font-medium text-gray-700">Your name</label>
           <Input id="display-name" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
-          <p className="mt-1.5 text-xs text-gray-500">This is what your friends see.</p>
+          <p className="mt-1.5 text-xs text-gray-500">This is what your friends see, unless they've given you a nickname.</p>
         </div>
         <Button type="submit" variant="secondary" className="w-full" disabled={!dirty || busy}>
           {busy ? <Spinner /> : 'Save name'}
