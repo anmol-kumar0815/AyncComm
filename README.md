@@ -79,7 +79,7 @@ builds for real and fails if any seeded credential appears in the production bun
 
 ## Using the app
 
-- **Chats** is the home screen: every friend, newest activity first, last message and unread count.
+- **Chats** is the home screen: every friend, newest activity first, and how many new messages are waiting ("1 new message", "5 new messages"). Message text is never shown on this screen.
   One tap opens a conversation. On desktop the conversation opens beside the list.
 - **Add a friend** (the person icon): type their email. If they're already on AsyncComm they see
   the request at the top of their chat list and accept it in one tap; if not, it waits for them.
@@ -200,7 +200,7 @@ Storage). Use the checklist below after setting up a project.
 - [ ] Message info shows plausible sent / delivered / read times and updates while open.
 - [ ] Edit a message: other side sees the new text and "edited" without reloading; an old message (from yesterday or earlier) can still be edited.
 - [ ] Delete a text, a photo and a voice note: other side sees the tombstone; the file is gone from the `chat-media` bucket.
-- [ ] Delete for me (yours and theirs): gone for you, still there for the other person; reload and a second tab of the same account agree; the chat-list preview and unread badge don't show it.
+- [ ] Delete for me (yours and theirs): gone for you, still there for the other person; reload and a second tab of the same account agree; the chat-list count and unread badge don't include it.
 - [ ] Reply on a phone (iPhone Safari **and** Android Chrome): swiping a message right reveals the arrow and opens the reply bar with the keyboard; a short swipe, a sideways drift while scrolling, and dragging a voice note's seek bar don't. Swiping a photo doesn't also open it. Pinch-zoom still works.
 - [ ] Reply with text, a photo and a voice note: the other side sees the quote live; tapping it jumps to the original. Edit the original: the quote updates. Delete it for everyone: the quote says "This message was deleted". Reply to a message from long ago (beyond "Load earlier"), reload: the quote still shows.
 - [ ] Reactions on a phone (iPhone Safari **and** Android Chrome): long-pressing a message opens the sheet (no text selection, no system menu, and the sheet stays open when you lift your finger); a short tap, scrolling and swiping don't open it. Long-pressing a photo doesn't also open the photo.

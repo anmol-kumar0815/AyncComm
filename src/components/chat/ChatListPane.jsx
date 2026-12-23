@@ -93,7 +93,7 @@ export default function ChatListPane({ user, profile, onProfileChanged }) {
         {visible.length > 0 && (
           <nav aria-label="Conversations">
             <ul className="divide-y divide-gray-100">
-              {visible.map((c) => <li key={c.friendId}><ChatListItem chat={c} meId={user.id} /></li>)}
+              {visible.map((c) => <li key={c.friendId}><ChatListItem chat={c} /></li>)}
             </ul>
           </nav>
         )}

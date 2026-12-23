@@ -105,7 +105,17 @@ export function presenceLabel({ typing, online, lastSeenAt }, now = new Date(), 
   return { text: formatLastSeen(lastSeenAt, now, locale), tone: 'muted' }
 }
 
-/** One-line summary of a message for the chat list. */
+/**
+ * Second line of a chat-list row. Only says how many messages are waiting, never what they say,
+ * so nothing private shows on the main screen: "1 new message" / "5 new messages".
+ */
+export function chatListSummary({ last, unread }) {
+  if (!last) return 'Say hi 👋'
+  if (unread > 0) return `${unread} new ${unread === 1 ? 'message' : 'messages'}`
+  return 'No new messages'
+}
+
+/** One-line summary of a message (message info, quoted replies). */
 export function messagePreview(m) {
   if (!m) return ''
   if (m.deleted) return '🚫 This message was deleted'

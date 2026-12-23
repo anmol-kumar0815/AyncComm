@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatClock, formatListTime, formatDayLabel, formatDuration, initials, emojiOnlyCount, isBigEmoji, messagePreview, avatarColor } from '../src/lib/format.js'
+import { formatClock, formatListTime, formatDayLabel, formatDuration, initials, emojiOnlyCount, isBigEmoji, messagePreview, chatListSummary, avatarColor } from '../src/lib/format.js'
 
 const now = new Date(2026, 10, 27, 15, 0) // Fri 27 Nov 2026, 3:00 PM local
 // AM/PM casing and the space before it vary by locale/ICU version (newer ICU uses a narrow no-break space)
@@ -84,6 +84,18 @@ describe('emoji-only detection', () => {
     expect(isBigEmoji('😀😀😀')).toBe(true)
     expect(isBigEmoji('😀😀😀😀')).toBe(false)
     expect(isBigEmoji('ok')).toBe(false)
+  })
+})
+
+describe('chatListSummary', () => {
+  const last = { id: 'm', type: 'text', content: 'secret plans', senderId: 'a', at: '2026-12-24T10:00:00Z' }
+  it('counts new messages instead of showing what they say', () => {
+    expect(chatListSummary({ last, unread: 1 })).toBe('1 new message')
+    expect(chatListSummary({ last, unread: 5 })).toBe('5 new messages')
+    expect(chatListSummary({ last, unread: 0 })).toBe('No new messages')
+  })
+  it('invites a first message when the chat is empty', () => {
+    expect(chatListSummary({ last: null, unread: 0 })).toBe('Say hi 👋')
   })
 })
 

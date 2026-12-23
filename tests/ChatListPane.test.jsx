@@ -49,31 +49,30 @@ describe('chat list', () => {
     expect(screen.getAllByText('Say hi 👋')).toHaveLength(2) // friends you haven't spoken to yet
   })
 
-  it('shows last message, who sent it, and an unread badge', () => {
+  it('shows how many new messages are waiting, never the message text', () => {
     mount({
       chats: [
-        chat('Alice', { unread: 3, last: { id: 'm', type: 'text', content: 'are you there?', senderId: 'alice', at: at(2) } }),
-        chat('Bob', { last: { id: 'n', type: 'audio', content: '', senderId: 'me', durationMs: 7000, at: at(5) } }),
-        chat('Cara', { last: { id: 'o', type: 'image', content: '', senderId: 'cara', at: at(9) } }),
+        chat('Alice', { unread: 5, last: { id: 'm', type: 'text', content: 'are you there?', senderId: 'alice', at: at(2) } }),
+        chat('Bob', { unread: 1, last: { id: 'n', type: 'audio', content: '', senderId: 'bob', durationMs: 7000, at: at(5) } }),
+        chat('Cara', { last: { id: 'o', type: 'text', content: 'see you soon', senderId: 'me', at: at(9) } }),
       ],
     })
     const alice = screen.getByRole('link', { name: /Alice/ })
-    expect(within(alice).getByText('are you there?')).toBeInTheDocument()
-    expect(within(alice).getByLabelText('3 unread')).toHaveTextContent('3')
-    expect(within(screen.getByRole('link', { name: /Bob/ })).getByText('You: 🎤 Voice message (0:07)')).toBeInTheDocument()
-    expect(within(screen.getByRole('link', { name: /Cara/ })).getByText('📷 Photo')).toBeInTheDocument()
-    expect(within(screen.getByRole('link', { name: /Bob/ })).queryByLabelText(/unread/)).not.toBeInTheDocument()
+    expect(within(alice).getByText('5 new messages')).toBeInTheDocument()
+    expect(within(alice).getByLabelText('5 unread')).toHaveTextContent('5')
+    expect(within(screen.getByRole('link', { name: /Bob/ })).getByText('1 new message')).toBeInTheDocument()
+    const cara = screen.getByRole('link', { name: /Cara/ })
+    expect(within(cara).getByText('No new messages')).toBeInTheDocument()
+    expect(within(cara).queryByLabelText(/unread/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/are you there\?/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Voice message/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/see you soon/)).not.toBeInTheDocument()
   })
 
   it('puts a green dot on friends who are online right now, and only them', () => {
     mount({ chats: [chat('Alice'), chat('Bob')], onlineIds: new Set(['alice']) })
     expect(within(screen.getByRole('link', { name: /Alice/ })).getByRole('img', { name: 'Online' })).toBeInTheDocument()
     expect(within(screen.getByRole('link', { name: /Bob/ })).queryByRole('img', { name: 'Online' })).not.toBeInTheDocument()
-  })
-
-  it('shows a deleted last message as deleted, not its old text', () => {
-    mount({ chats: [chat('Alice', { last: { id: 'm', type: 'text', content: null, senderId: 'alice', at: at(1), deleted: true } })] })
-    expect(within(screen.getByRole('link', { name: /Alice/ })).getByText('🚫 This message was deleted')).toBeInTheDocument()
   })
 
   it('caps huge unread counts', () => {

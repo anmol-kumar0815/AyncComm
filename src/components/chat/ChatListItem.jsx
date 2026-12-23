@@ -2,12 +2,12 @@ import { NavLink } from 'react-router-dom'
 import { Avatar } from '../ui/avatar'
 import { useChats } from '../../hooks/chatsContext'
 import { cn } from '../../lib/utils'
-import { formatListTime, messagePreview } from '../../lib/format'
+import { chatListSummary, formatListTime } from '../../lib/format'
 
-export default function ChatListItem({ chat, meId }) {
+export default function ChatListItem({ chat }) {
   const { last, unread } = chat
   const { onlineIds } = useChats()
-  const preview = last ? `${last.senderId === meId ? 'You: ' : ''}${messagePreview(last)}` : 'Say hi 👋'
+  const summary = chatListSummary(chat)
   return (
     <NavLink
       to={`/chat/${chat.friendId}`}
@@ -29,7 +29,7 @@ export default function ChatListItem({ chat, meId }) {
           )}
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className={cn('truncate text-sm', unread ? 'font-medium text-gray-800' : 'text-gray-500')}>{preview}</span>
+          <span className={cn('truncate text-sm', unread ? 'font-medium text-gray-800' : 'text-gray-500')}>{summary}</span>
           {unread > 0 && (
             <span
               aria-label={`${unread} unread`}
