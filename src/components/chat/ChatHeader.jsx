@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Trash2 } from 'lucide-react'
 import { Avatar } from '../ui/avatar'
 import ContactInfoDialog from './ContactInfoDialog'
 import { cn } from '../../lib/utils'
@@ -9,8 +9,12 @@ import { usePresence } from '../../hooks/chatsContext'
 
 const TONE = { typing: 'text-emerald-600 font-medium', online: 'text-emerald-600', muted: 'text-gray-500' }
 
-/** Name plus one status line: typing… > online > last seen ... Tapping the name or photo opens contact info. */
-export default function ChatHeader({ friend, typing = false }) {
+/**
+ * Name plus one status line: typing… > online > last seen ... Tapping the name or photo opens contact info.
+ * With `onClear`, a red button on the right clears the whole chat for me in one tap. It's meant for
+ * emergencies, so there is deliberately no "are you sure?".
+ */
+export default function ChatHeader({ friend, typing = false, onClear }) {
   const { online, lastSeenAt } = usePresence(friend)
   const { text, tone } = presenceLabel({ typing, online, lastSeenAt })
   const [infoOpen, setInfoOpen] = useState(false)
@@ -39,6 +43,17 @@ export default function ChatHeader({ friend, typing = false }) {
           <p aria-live="polite" className={cn('h-4 truncate text-xs leading-4', TONE[tone])}>{text}</p>
         </div>
       </div>
+      {onClear && (
+        <button
+          type="button"
+          onClick={onClear}
+          aria-label="Clear chat"
+          title="Clear chat (only for you)"
+          className="ml-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-600 text-white shadow-sm transition-colors hover:bg-red-700 active:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
+        >
+          <Trash2 className="h-5 w-5" aria-hidden="true" />
+        </button>
+      )}
       {infoOpen && <ContactInfoDialog friend={friend} onClose={() => setInfoOpen(false)} />}
     </header>
   )

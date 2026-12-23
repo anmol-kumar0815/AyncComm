@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { supabase } from '../lib/supabase'
-import { deleteMessage as deleteMessageApi, editMessage as editMessageApi, fetchMessage, hideMessage as hideMessageApi, fetchMessages, fetchMessagesByIds, fetchReactions, insertMessage, reactToMessage as reactToMessageApi, uploadChatMedia } from '../lib/api/messages'
-import { mergeCatchUp, mergeMessages } from '../lib/messages'
+import { clearChat as clearChatApi, deleteMessage as deleteMessageApi, editMessage as editMessageApi, fetchMessage, hideMessage as hideMessageApi, fetchMessages, fetchMessagesByIds, fetchReactions, insertMessage, reactToMessage as reactToMessageApi, uploadChatMedia } from '../lib/api/messages'
+import { isClearedBy, mergeCatchUp, mergeMessages, micros } from '../lib/messages'
 import { applyReactions, nextReaction } from '../lib/reactions'
 
 const TYPING_TIMEOUT_MS = 5000 // forget "typing…" if we stop hearing from them
@@ -25,6 +26,9 @@ const emptyRow = {
  * Reactions live beside the messages (`reactions`: messageId -> { userId: { emoji, at } }), loaded
  * with each page of history and kept live; `react(id, emoji)` follows WhatsApp's rule (the same
  * emoji again takes it off).
+ *
+ * `clearChat()` empties the conversation for me only: everything leaves the screen first, then the
+ * server stores my cut-off (nothing is deleted there). A clear from another tab arrives live.
  */
 export function useMessages(conversationId, userId) {
   const [messages, setMessages] = useState([])
@@ -40,13 +44,19 @@ export function useMessages(conversationId, userId) {
   const blobUrls = useRef(new Set())
   // Messages I deleted "for me". Remembered so a late realtime echo or a stale fetch can't bring one back.
   const hidden = useRef(new Set())
-  const notHidden = useCallback((rows) => rows.filter((r) => !hidden.current.has(r.id)), [])
+  // My "clear chat" cut-off (server timestamp, null = never cleared this session): same idea, for
+  // everything sent at or before it.
+  const clearedAt = useRef(null)
+  const notHidden = useCallback((rows) => rows.filter((r) => !hidden.current.has(r.id) && !isClearedBy(r, clearedAt.current)), [])
   const merge = useCallback((rows) => setMessages((prev) => mergeMessages(prev, notHidden(rows))), [notHidden])
   const shown = useRef([]) // latest rendered list, readable from async callbacks
-  useEffect(() => { shown.current = messages })
+  const hasMoreNow = useRef(false)
+  useEffect(() => { shown.current = messages; hasMoreNow.current = hasMore })
 
   // ---- quoted messages that aren't in the loaded history ----
   const [originals, setOriginals] = useState(() => new Map())
+  const originalsNow = useRef(originals)
+  useEffect(() => { originalsNow.current = originals })
   const requested = useRef(new Set()) // fetched, being fetched, or known to be gone: never ask twice
   // I deleted it for me: replies quoting it say "Message unavailable" and it is never fetched back.
   const forget = useCallback((id) => {
@@ -88,6 +98,20 @@ export function useMessages(conversationId, userId) {
         setReactions((prev) => applyReactions(prev, rows.filter((r) => untouched.has(r.message_id)), [...untouched]))
       })
       .catch((e) => console.warn("couldn't load reactions", e)) // the messages still show; reactions are extra
+  }, [])
+
+  // ---- clear chat ----
+  // Drop everything sent at or before `cut` (a later cut-off only; an older one changes nothing).
+  const applyCut = useCallback((cut) => {
+    if (clearedAt.current != null && micros(cut) <= micros(clearedAt.current)) return
+    clearedAt.current = cut
+    if (shown.current.some((m) => isClearedBy(m, cut))) setHasMore(false) // nothing older is visible to me any more
+    setMessages((prev) => prev.filter((m) => !isClearedBy(m, cut)))
+    // replies quoting a cleared message say "Message unavailable", like ones quoting a deleted-for-me one
+    setOriginals((prev) => {
+      if (![...prev.values()].some((r) => r && isClearedBy(r, cut))) return prev
+      return new Map([...prev].map(([id, r]) => [id, r && isClearedBy(r, cut) ? null : r]))
+    })
   }, [])
 
   // ---- history + live updates ----
@@ -155,6 +179,10 @@ export function useMessages(conversationId, userId) {
       // Reactions added, changed or taken off (taking off is an update to emoji = null, see migration 008).
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'message_reactions', filter: `conversation_id=eq.${conversationId}` }, ({ new: r }) => applyChange([r]))
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'message_reactions', filter: `conversation_id=eq.${conversationId}` }, ({ new: r }) => applyChange([r]))
+      // Cleared in another tab or device of this account (only my own clears reach me, see migration 011).
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_clears', filter: `conversation_id=eq.${conversationId}` }, ({ new: r }) => {
+        if (r.user_id === userId) applyCut(r.cleared_at)
+      })
       .subscribe((s) => {
         joined.current = s === 'SUBSCRIBED'
         if (s !== 'SUBSCRIBED') return
@@ -176,7 +204,7 @@ export function useMessages(conversationId, userId) {
       urls.forEach((u) => URL.revokeObjectURL(u))
       urls.clear()
     }
-  }, [conversationId, userId, loadLatest, merge, forget, applyChange])
+  }, [conversationId, userId, loadLatest, merge, forget, applyChange, applyCut])
 
   const loadEarlier = useCallback(async () => {
     const oldest = messages.find((m) => !m.pending && !m.failed)
@@ -307,6 +335,36 @@ export function useMessages(conversationId, userId) {
     }
   }, [merge, forget])
 
+  // Clear chat, for me only. The screen empties first: flushSync puts the change in the DOM before the
+  // request is even sent. Until the server answers, the cut-off is the newest message on screen (a
+  // server time); then it's the server's. Messages still sending stay: the server decides about
+  // them. Failed ones go (they were never sent). If the server says no, everything comes back.
+  const clearChat = useCallback(async () => {
+    const before = { messages: shown.current, cut: clearedAt.current, hasMore: hasMoreNow.current, originals: originalsNow.current }
+    const localCut = before.messages
+      .filter((m) => !m.pending && !m.failed)
+      .reduce((cut, m) => (cut == null || micros(m.created_at) > micros(cut) ? m.created_at : cut), before.cut)
+    flushSync(() => {
+      setMessages((prev) => prev.filter((m) => m.pending))
+      if (localCut != null) applyCut(localCut)
+      setHasMore(false)
+    })
+    try {
+      applyCut(await clearChatApi(conversationId))
+      before.messages.filter((m) => m.failed).forEach((m) => drafts.current.delete(m.id))
+    } catch (e) {
+      clearedAt.current = before.cut
+      setMessages((prev) => mergeMessages(prev, before.messages.filter((m) => !m.pending)))
+      setHasMore(before.hasMore)
+      setOriginals((prev) => {
+        const next = new Map(prev)
+        before.originals.forEach((r, id) => { if (r) next.set(id, r) })
+        return next
+      })
+      throw e
+    }
+  }, [conversationId, applyCut])
+
   // React (or take my reaction off with null). Optimistic: it shows at once and is put back if the server says no.
   const react = useCallback(async (id, emoji) => {
     const before = reactionsNow.current.get(id)?.[userId] ?? null
@@ -327,5 +385,5 @@ export function useMessages(conversationId, userId) {
     setMessages((prev) => prev.filter((m) => m.id !== id))
   }, [])
 
-  return { messages, originals, reactions, react, status, error, hasMore, loadingMore, loadEarlier, reload: () => loadLatest({ initial: true }), sendText, sendImage, sendAudio, retry, discard, editMessage, deleteMessage, hideMessage, notifyTyping, friendTyping }
+  return { messages, originals, reactions, react, status, error, hasMore, loadingMore, loadEarlier, reload: () => loadLatest({ initial: true }), sendText, sendImage, sendAudio, retry, discard, editMessage, deleteMessage, hideMessage, clearChat, notifyTyping, friendTyping }
 }

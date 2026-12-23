@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase'
 import { fetchChatList, markMessagesDelivered, touchLastSeen } from '../lib/api/chats'
 import { ChatsContext } from './chatsContext'
 import { applyIncomingMessage, applyMessageUpdate, sortChats } from '../lib/chatList'
+import { micros } from '../lib/messages'
 import { acceptFriendRequest, declineFriendRequest, fetchPendingRequests, setContactNickname } from '../lib/api/friends'
 
 export function ChatsProvider({ userId, children }) {
@@ -17,6 +18,11 @@ export function ChatsProvider({ userId, children }) {
   useEffect(() => { chatsRef.current = chats })
   const refreshTimer = useRef(null)
   const deliverTimer = useRef(null)
+
+  // A chat I cleared has nothing left to show in the list: no last message, nothing unread.
+  const clearChatLocal = useCallback((conversationId) => {
+    setChats((prev) => sortChats(prev.map((c) => (c.conversationId === conversationId ? { ...c, last: null, unread: 0 } : c))))
+  }, [])
 
   const refresh = useCallback(async () => {
     try {
@@ -70,6 +76,14 @@ export function ChatsProvider({ userId, children }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friend_requests' }, refreshSoon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'friends' }, refreshSoon)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'contact_nicknames' }, refreshSoon) // set in another tab
+      // A chat cleared in another tab or device (only my own clears reach me).
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'conversation_clears' }, ({ new: r }) => {
+        if (r.user_id !== userId) return
+        const chat = chatsRef.current.find((c) => c.conversationId === r.conversation_id)
+        if (!chat?.last) return
+        if (micros(chat.last.at) <= micros(r.cleared_at)) clearChatLocal(r.conversation_id)
+        else refreshSoon() // something newer arrived meanwhile; let the server work out what is left
+      })
       .subscribe((s) => {
         if (s !== 'SUBSCRIBED') return
         if (firstSubscribe) firstSubscribe = false
@@ -87,7 +101,7 @@ export function ChatsProvider({ userId, children }) {
       window.removeEventListener('online', refreshSoon)
       supabase.removeChannel(channel)
     }
-  }, [userId, refresh, refreshSoon, deliverSoon])
+  }, [userId, refresh, refreshSoon, deliverSoon, clearChatLocal])
 
   // ---- presence: who is online right now, and our own last-seen heartbeat ----
   useEffect(() => {
@@ -150,9 +164,9 @@ export function ChatsProvider({ userId, children }) {
   const value = useMemo(
     () => ({
       chats, requests, status, error, totalUnread, refresh, onlineIds, wentOffline,
-      setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest, setNickname,
+      setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest, setNickname, clearChatLocal,
     }),
-    [chats, requests, status, error, totalUnread, refresh, onlineIds, wentOffline, setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest, setNickname],
+    [chats, requests, status, error, totalUnread, refresh, onlineIds, wentOffline, setActiveConversation, markReadLocal, setConversationId, acceptRequest, declineRequest, setNickname, clearChatLocal],
   )
 
   return <ChatsContext.Provider value={value}>{children}</ChatsContext.Provider>

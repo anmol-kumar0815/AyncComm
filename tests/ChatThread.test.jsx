@@ -27,10 +27,10 @@ function mount(messages, over = {}) {
   m = {
     messages, status: 'ready', error: '', hasMore: false, loadingMore: false, loadEarlier: vi.fn(), reload: vi.fn(),
     sendText: vi.fn(), sendImage: vi.fn(), sendAudio: vi.fn(), retry: vi.fn(), discard: vi.fn(),
-    editMessage: vi.fn(async () => {}), deleteMessage: vi.fn(async () => {}), hideMessage: vi.fn(async () => {}), notifyTyping: vi.fn(), friendTyping: false, ...over,
+    editMessage: vi.fn(async () => {}), deleteMessage: vi.fn(async () => {}), hideMessage: vi.fn(async () => {}), clearChat: vi.fn(async () => {}), notifyTyping: vi.fn(), friendTyping: false, ...over,
   }
   hook.value = m
-  ctx = { setActiveConversation: vi.fn(), markReadLocal: vi.fn(), refresh: vi.fn(), onlineIds: new Set(), wentOffline: {} }
+  ctx = { setActiveConversation: vi.fn(), markReadLocal: vi.fn(), refresh: vi.fn(), clearChatLocal: vi.fn(), onlineIds: new Set(), wentOffline: {} }
   const ui = () => (
     <MemoryRouter>
       <ToastProvider>
@@ -150,6 +150,40 @@ describe('delete for me', () => {
     await u.click(screen.getByRole('button', { name: 'Delete' }))
     await u.click(screen.getByRole('button', { name: 'Delete for me' }))
     expect(m.hideMessage).toHaveBeenCalledWith('a')
+  })
+})
+
+describe('clear chat (the red button)', () => {
+  it('one click clears the chat and its chat-list line straight away, no questions asked', async () => {
+    const u = userEvent.setup()
+    mount([msg('a'), msg('b', { sender_id: 'f1' })])
+    await u.click(screen.getByRole('button', { name: 'Clear chat' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(ctx.clearChatLocal).toHaveBeenCalledWith('c1')
+    expect(m.clearChat).toHaveBeenCalledTimes(1)
+    expect(ctx.clearChatLocal.mock.invocationCallOrder[0]).toBeLessThan(m.clearChat.mock.invocationCallOrder[0])
+    expect(m.deleteMessage).not.toHaveBeenCalled() // nothing is deleted for the other person
+    expect(m.hideMessage).not.toHaveBeenCalled()
+  })
+
+  it('drops a reply or edit in progress (the message it pointed at is gone)', async () => {
+    const u = userEvent.setup()
+    const { refresh } = mount([msg('a')])
+    await openOptions(u, 'text a')
+    await u.click(screen.getByRole('button', { name: /Reply/ }))
+    expect(screen.getByRole('button', { name: 'Cancel reply' })).toBeInTheDocument()
+    await u.click(screen.getByRole('button', { name: 'Clear chat' }))
+    m.messages = [] // what the hook now returns
+    refresh()
+    expect(screen.queryByRole('button', { name: 'Cancel reply' })).not.toBeInTheDocument()
+  })
+
+  it('if the server refuses, says so and reloads the chat list (the hook puts the messages back)', async () => {
+    const u = userEvent.setup()
+    mount([msg('a')], { clearChat: vi.fn(async () => { throw new Error("Couldn't clear the chat.") }) })
+    await u.click(screen.getByRole('button', { name: 'Clear chat' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't clear the chat.")
+    expect(ctx.refresh).toHaveBeenCalled()
   })
 })
 

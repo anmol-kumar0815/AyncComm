@@ -166,7 +166,7 @@ describe('ChatsProvider', () => {
     const { result } = await setup()
     const before = { ...result.current }
     act(() => onMessage('INSERT', { new: incoming('c-bob', 'bob', 'm1') })) // state changes
-    for (const k of ['setActiveConversation', 'markReadLocal', 'setConversationId', 'acceptRequest', 'declineRequest', 'setNickname', 'refresh']) {
+    for (const k of ['setActiveConversation', 'markReadLocal', 'setConversationId', 'acceptRequest', 'declineRequest', 'setNickname', 'clearChatLocal', 'refresh']) {
       expect(result.current[k], k).toBe(before[k])
     }
   })
@@ -199,6 +199,34 @@ describe('ChatsProvider', () => {
       expect(result.current.chats[0].last.content).toBe('new')
       act(() => onMessage('UPDATE', { new: { id: 'm1', content: null, deleted_at: 'x' } }))
       expect(result.current.chats[0].last).toMatchObject({ deleted: true, content: null })
+    })
+  })
+
+  describe('clear chat', () => {
+    const last = (id, at) => ({ id, type: 'text', content: 'x', senderId: 'bob', durationMs: null, at, deleted: false })
+    const onCleared = (r) => inbox().handlers['postgres_changes:INSERT:conversation_clears']({ new: r })
+
+    it('clearChatLocal empties that chat\'s line and unread count at once, and re-sorts', async () => {
+      const { result } = await setup([chat('bob', { unread: 2, last: last('m2', '2026-01-02T00:00:00Z') }), chat('amy', { last: last('m1', '2026-01-01T00:00:00Z') })])
+      expect(result.current.totalUnread).toBe(2)
+      act(() => result.current.clearChatLocal('c-bob'))
+      expect(result.current.chats.map((c) => [c.name, c.last?.id ?? null, c.unread])).toEqual([['amy', 'm1', 0], ['bob', null, 0]])
+      expect(result.current.totalUnread).toBe(0)
+      expect(fetchChatList).toHaveBeenCalledTimes(1) // no refetch needed
+    })
+
+    it('a chat cleared in another tab or device of mine empties here too; nobody else\'s clear does anything', async () => {
+      const { result } = await setup([chat('bob', { unread: 1, last: last('m2', '2026-01-02T00:00:00.000001+00:00') })])
+      act(() => onCleared({ conversation_id: 'c-bob', user_id: 'bob', cleared_at: '2026-01-03T00:00:00Z' }))
+      expect(result.current.chats[0].last).not.toBeNull()
+      act(() => onCleared({ conversation_id: 'c-bob', user_id: 'me', cleared_at: '2026-01-02T00:00:00.000001+00:00' }))
+      expect(result.current.chats[0]).toMatchObject({ last: null, unread: 0 })
+    })
+
+    it('if a newer message arrived after that clear, asks the server what is left instead of guessing', async () => {
+      await setup([chat('bob', { unread: 3, last: last('m9', '2026-01-05T00:00:00Z') })])
+      act(() => onCleared({ conversation_id: 'c-bob', user_id: 'me', cleared_at: '2026-01-04T00:00:00Z' }))
+      await waitFor(() => expect(fetchChatList).toHaveBeenCalledTimes(2))
     })
   })
 

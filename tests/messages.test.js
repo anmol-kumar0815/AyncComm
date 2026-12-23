@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mergeMessages, buildTimeline, mergeCatchUp } from '../src/lib/messages.js'
+import { mergeMessages, buildTimeline, mergeCatchUp, micros, isClearedBy } from '../src/lib/messages.js'
 
 const msg = (id, iso, sender = 'a', extra = {}) => ({ id, created_at: iso, sender_id: sender, content: id, ...extra })
 
@@ -83,5 +83,25 @@ describe('mergeCatchUp', () => {
 
   it('works from an empty list', () => {
     expect(mergeCatchUp([], [msg('1', at(1))], true).messages).toHaveLength(1)
+  })
+})
+
+describe('micros / isClearedBy (clear chat cut-off)', () => {
+  it('compares server timestamps to the microsecond, whatever their format', () => {
+    expect(micros('2026-12-24T10:00:00.123456+00:00') - micros('2026-12-24T10:00:00.123455+00:00')).toBe(1)
+    expect(micros('2026-12-24T10:00:00.1234+00:00')).toBe(micros('2026-12-24T10:00:00.123400+00:00'))
+    expect(micros('2026-12-24T10:00:00+00:00')).toBe(micros('2026-12-24T10:00:00.000Z'))
+    expect(micros('2026-12-24T15:30:00.5+05:30')).toBe(micros('2026-12-24T10:00:00.5Z'))
+    expect(micros(new Date('2026-12-24T10:00:00.123Z'))).toBe(micros('2026-12-24T10:00:00.123Z'))
+  })
+
+  it('hides what was sent at or before the cut-off, nothing after, and never an unsent message', () => {
+    const cut = '2026-12-24T10:00:00.123456+00:00'
+    expect(isClearedBy(msg('a', '2026-12-24T10:00:00.123455+00:00'), cut)).toBe(true)
+    expect(isClearedBy(msg('b', cut), cut)).toBe(true)
+    expect(isClearedBy(msg('c', '2026-12-24T10:00:00.123457+00:00'), cut)).toBe(false) // same millisecond, but after
+    expect(isClearedBy(msg('d', '2026-12-24T09:00:00Z', 'a', { pending: true }), cut)).toBe(false)
+    expect(isClearedBy(msg('e', '2026-12-24T09:00:00Z', 'a', { failed: true }), cut)).toBe(false)
+    expect(isClearedBy(msg('f', '2026-12-24T09:00:00Z'), null)).toBe(false) // never cleared
   })
 })

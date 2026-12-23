@@ -73,3 +73,26 @@ export function mergeCatchUp(existing, page, pageHasMore) {
   if (!hasGap) return { messages: mergeMessages(existing, page), hasMore: null }
   return { messages: mergeMessages(existing.filter((m) => m.pending || m.failed), page), hasMore: true }
 }
+
+/**
+ * A server timestamp as microseconds since the epoch, for exact comparisons. Postgres keeps
+ * microseconds and a JS Date only milliseconds, so two moments in the same millisecond would
+ * otherwise look equal ("2026-12-24T10:00:00.123456+00:00" -> 1798106400123456).
+ */
+export function micros(ts) {
+  if (ts instanceof Date) return ts.getTime() * 1000
+  const s = String(ts)
+  const frac = /\.(\d+)/.exec(s)
+  const wholeSeconds = Date.parse(frac ? s.replace(frac[0], '') : s)
+  return wholeSeconds * 1000 + (frac ? Number(frac[1].slice(0, 6).padEnd(6, '0')) : 0)
+}
+
+/**
+ * Hidden by "clear chat"? `cut` is my cut-off (null = never cleared): messages sent at or before it
+ * are gone for me. Unsent ones (still sending, or failed) are never cut: the server decides about
+ * them when they land.
+ */
+export function isClearedBy(message, cut) {
+  if (cut == null || message.pending || message.failed) return false
+  return micros(message.created_at) <= micros(cut)
+}

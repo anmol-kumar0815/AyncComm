@@ -25,7 +25,8 @@ Then, once per Supabase project, in **Dashboard -> SQL Editor** run, in order:
 8. `migrations/008_reactions.sql`
 9. `migrations/009_edit_without_time_limit.sql`
 10. `migrations/010_nicknames.sql`
-11. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
+11. `migrations/011_clear_chat.sql`
+12. `seed.sql` (development only: creates `dev_user@`, `alice@`, `bob@example.com`, password `password123`)
 
 (Details and what each file does: [`migrations/README.md`](migrations/README.md). They are idempotent and
 upgrade an existing project in place.)
@@ -122,6 +123,35 @@ builds for real and fails if any seeded credential appears in the production bun
   nickname. Only you see it, and your app then shows *only* the nickname, everywhere: the chat list (and its search),
   the chat header, replies, reactions and message info. Clear the field or tap **Remove nickname** to go back to the
   name they chose. It follows you to your other tabs and devices.
+- **Clear chat (the red button):** the red trash button at the top right of a conversation empties it **for you only**,
+  in one tap. It's for emergencies, so it doesn't ask "are you sure?". The messages leave the screen first, then the
+  server is told; if the server refuses, they come back and you see why. The other person keeps everything, and anything
+  sent after the clear shows as normal. It also clears the chat on your other open tabs and devices.
+
+### Clear chat: nothing is deleted, and developers can roll it back
+
+Clearing doesn't delete anything. It stores a cut-off time for that person in that conversation
+(`conversation_participants.cleared_at`), and messages sent at or before it are hidden from them, everywhere (history,
+realtime, reply quotes, the chat list and unread count). Photos and voice notes stay in storage. Every clear is also
+logged in `conversation_clears` (who, which chat, when, and the cut-off before it).
+
+If someone asks for their messages back, run this in the Supabase SQL editor:
+
+```sql
+-- find the clear: newest first
+select c.cleared_at, c.previous_cleared_at, c.restored_at, c.conversation_id, c.user_id, p.email
+from conversation_clears c join profiles p on p.id = c.user_id
+where p.email = 'someone@example.com'
+order by c.cleared_at desc;
+
+select restore_cleared_chat('<user_id>', '<conversation_id>');        -- undo every clear of that chat
+select restore_cleared_chat('<user_id>', '<conversation_id>', true);  -- undo only the latest one
+```
+
+It returns how many clears it undid. Messages come back exactly as they are: anything the person deleted "for me"
+one by one stays hidden (that's a separate feature), and anything deleted for everyone in the meantime stays a
+"This message was deleted" placeholder. They see the messages again the next time they open that chat or reload.
+The app can't call `restore_cleared_chat`; only the SQL editor (or the service role) can.
 
 ### App lock (optional)
 
@@ -207,6 +237,7 @@ Storage). Use the checklist below after setting up a project.
 - [ ] React from both sides: the pill appears live on the other screen; change and remove a reaction (tap the same emoji again, or tap yours in the pill's list); use **+** for another emoji. Delete the message for everyone: its reactions go. Reload: reactions are still there. Copy puts the text on the clipboard.
 - [ ] Status line: `typing…` appears while the other person types and disappears when they stop or send; `online` while their tab is in front; switching tabs shows `last seen` shortly after.
 - [ ] Nickname: tap the name in the chat header, set a nickname: the header, chat list, search, reply quotes, reactions list and Message info all show it, and the friend's own screen still shows your real name for them (they can't see it). A second tab of your account picks it up without reloading. Remove it: their own name comes back everywhere.
+- [ ] Clear chat: tap the red button in the chat header: no confirmation, the messages vanish at once and the chat-list line shows "Say hi 👋". The other person still has every message. Send a new message from either side: it shows. Reload, and a second tab of the same account (open on that chat): still cleared. In the SQL editor, `restore_cleared_chat` brings everything back after a reload.
 - [ ] Typing bubble: the three dots bounce at the bottom of the chat while the other person types, and their message takes its place when sent. Scrolled up, it doesn't pull you down. With "Reduce motion" on (macOS/iOS Accessibility), the dots fade instead of bouncing.
 
 ## Project layout

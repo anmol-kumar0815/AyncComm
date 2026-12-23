@@ -1,4 +1,4 @@
-// Verifies migrations/001-003 against an in-process Postgres (PGlite) with
+// Verifies migrations/001-011 against an in-process Postgres (PGlite) with
 // stubbed Supabase `auth`/`storage` schemas. Runs the same scenarios twice:
 //   fresh  - empty database
 //   legacy - the pre-media schema with RLS off, plus existing data (an upgrade)
@@ -12,7 +12,7 @@ import path from 'node:path'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const sql = (rel) => readFileSync(path.join(root, rel), 'utf8')
-const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies', '008_reactions', '009_edit_without_time_limit', '010_nicknames'].map((n) => `migrations/${n}.sql`)
+const MIGRATIONS = ['001_schema', '002_functions', '003_rls_and_storage', '004_receipts_edit_delete_presence', '005_delete_for_me', '006_password_signup', '007_replies', '008_reactions', '009_edit_without_time_limit', '010_nicknames', '011_clear_chat'].map((n) => `migrations/${n}.sql`)
 
 const A = '00000000-0000-0000-0000-00000000000a'
 const B = '00000000-0000-0000-0000-00000000000b'
@@ -799,6 +799,141 @@ describe.each([
     it('is published for realtime', async () => {
       await admin()
       expect(await one(`select count(*)::int from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'contact_nicknames'`)).toBe(1)
+    })
+  })
+
+  // ---------------------------------------------------------------------------
+  // 011: clear chat (for me only, nothing deleted, developers can roll it back)
+  // ---------------------------------------------------------------------------
+  describe('clear chat', () => {
+    const EMAIL = { [A]: 'alice@example.com', [B]: 'bob@example.com', [C]: 'carol@example.com' }
+    let first, second, kept
+    const send = async (who, text) => {
+      await as(who, EMAIL[who])
+      const id = await one('insert into messages (conversation_id, sender_id, content) values ($1, auth.uid(), $2) returning id', [conv, text])
+      await sleep(8)
+      return id
+    }
+    const visible = async (who) => {
+      await as(who, EMAIL[who])
+      return (await q('select id from messages where conversation_id = $1 order by created_at, id', [conv])).map((r) => r.id)
+    }
+    const chatRow = async (who, friendEmail) => {
+      await as(who, EMAIL[who])
+      return (await q('select last_message_id, unread_count from get_chat_list() where friend_email = $1', [friendEmail]))[0]
+    }
+
+    it('empties the chat for the person who cleared it, and only for them', async () => {
+      first = await send(A, 'clear: from alice')
+      second = await send(B, 'clear: from bob')
+      const aliceBefore = await visible(A)
+      expect(await visible(B)).toEqual(expect.arrayContaining([first, second]))
+
+      await as(B, EMAIL[B])
+      const cut = await one('select clear_conversation($1)', [conv])
+      expect(cut).toBeInstanceOf(Date)
+      expect(await visible(B)).toEqual([])
+      expect(await visible(A)).toEqual(aliceBefore) // Alice keeps everything
+      await sleep(8)
+    })
+
+    it('shows what is sent afterwards, from either side', async () => {
+      kept = await send(A, 'clear: after the clear')
+      const mine = await send(B, 'clear: bob after the clear')
+      expect(await visible(B)).toEqual([kept, mine])
+    })
+
+    it('applies to the chat list: last message and unread count only from after the clear', async () => {
+      await as(A, EMAIL[A])
+      await q('select mark_conversation_read($1)', [conv])
+      await as(B, EMAIL[B])
+      await q('select clear_conversation($1)', [conv])
+      expect(await chatRow(B, EMAIL[A])).toEqual({ last_message_id: null, unread_count: 0 })
+      await sleep(8)
+      const fresh = await send(A, 'clear: are you there?')
+      expect(await chatRow(B, EMAIL[A])).toEqual({ last_message_id: fresh, unread_count: 1 })
+      expect((await chatRow(A, EMAIL[B])).last_message_id).toBe(fresh) // Alice's list never changed
+    })
+
+    it('hides cleared messages from quotes too (a reply to one says it is unavailable)', async () => {
+      await as(A, EMAIL[A])
+      const reply = await one('insert into messages (conversation_id, sender_id, content, reply_to_id) values ($1, auth.uid(), $2, $3) returning id', [conv, 'clear: replying to old', first])
+      await as(B, EMAIL[B])
+      expect(await one('select reply_to_id from messages where id = $1', [reply])).toBe(first) // the pointer is there
+      expect(await one('select count(*)::int from messages where id = $1', [first])).toBe(0) // the original isn't
+    })
+
+    it('deletes nothing: every message is still in the database', async () => {
+      await admin()
+      expect(await q('select content from messages where id in ($1, $2) order by created_at', [first, second]))
+        .toEqual([{ content: 'clear: from alice' }, { content: 'clear: from bob' }])
+    })
+
+    it('only for your own conversations; nobody can move the cut-off or write the log', async () => {
+      await as(C, EMAIL[C])
+      await expect(db.query('select clear_conversation($1)', [conv])).rejects.toThrow(/conversation_not_found/)
+      await anon()
+      await denied('select clear_conversation($1)', [conv])
+      await denied('select * from conversation_clears')
+      await as(B, EMAIL[B])
+      await denied('update conversation_participants set cleared_at = null')
+      await denied(`insert into conversation_clears (conversation_id, user_id) values ($1, auth.uid())`, [conv])
+      await denied('update conversation_clears set restored_at = now()')
+      await denied('delete from conversation_clears')
+    })
+
+    it('each person sees only their own clears in the log (it powers realtime to their other tabs)', async () => {
+      await as(B, EMAIL[B])
+      expect(await one('select count(*)::int from conversation_clears')).toBe(2)
+      await as(A, EMAIL[A])
+      expect(await one('select count(*)::int from conversation_clears')).toBe(0)
+      await as(C, EMAIL[C])
+      expect(await one('select count(*)::int from conversation_clears')).toBe(0)
+    })
+
+    it('logs every clear for developers, and only they can roll it back', async () => {
+      await admin()
+      const log = await q('select previous_cleared_at, restored_at from conversation_clears where user_id = $1 and conversation_id = $2 order by cleared_at', [B, conv])
+      expect(log).toHaveLength(2)
+      expect(log[0]).toEqual({ previous_cleared_at: null, restored_at: null })
+      expect(log[1].previous_cleared_at).toBeInstanceOf(Date)
+
+      for (const who of [A, B, C]) {
+        await as(who, EMAIL[who])
+        await denied('select restore_cleared_chat($1, $2)', [B, conv])
+      }
+      await anon()
+      await denied('select restore_cleared_chat($1, $2)', [B, conv])
+    })
+
+    it('rolls back just the latest clear', async () => {
+      await admin()
+      expect(await one('select restore_cleared_chat($1, $2, true)', [B, conv])).toBe(1)
+      const now = await visible(B)
+      expect(now).toEqual(expect.arrayContaining([kept]))
+      expect(now).not.toContain(first) // the first clear still applies
+    })
+
+    it('rolls back everything, bringing the messages back exactly as they were', async () => {
+      await admin()
+      expect(await one('select restore_cleared_chat($1, $2)', [B, conv])).toBe(1) // the one still in effect
+      expect(await visible(B)).toEqual(expect.arrayContaining([first, second, kept]))
+      // everything in the chat except what Bob deleted "for me" one by one, which is a separate thing
+      await admin()
+      const expected = (await q(
+        `select id from messages m where conversation_id = $1
+           and not exists (select 1 from message_hidden h where h.message_id = m.id and h.user_id = $2)
+         order by created_at, id`, [conv, B])).map((r) => r.id)
+      expect(await visible(B)).toEqual(expected)
+      await admin()
+      expect(await one('select restore_cleared_chat($1, $2)', [B, conv])).toBe(0) // nothing left to undo
+      expect(await one('select count(*)::int from conversation_clears where user_id = $1 and restored_at is null', [B])).toBe(0)
+      await expect(db.query('select restore_cleared_chat($1, $2)', [C, conv])).rejects.toThrow(/participant_not_found/)
+    })
+
+    it('is published for realtime, so your other tabs and devices clear at once', async () => {
+      await admin()
+      expect(await one(`select count(*)::int from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'conversation_clears'`)).toBe(1)
     })
   })
 })

@@ -24,13 +24,14 @@ vi.mock('../src/lib/api/messages', () => ({
   editMessage: vi.fn(),
   deleteMessage: vi.fn(),
   hideMessage: vi.fn(),
+  clearChat: vi.fn(),
 }))
 
 import { useMessages } from '../src/hooks/useMessages.js'
-import { deleteMessage, editMessage, hideMessage, fetchMessage, fetchMessages, fetchMessagesByIds, fetchReactions, insertMessage, reactToMessage, uploadChatMedia } from '../src/lib/api/messages'
+import { clearChat, deleteMessage, editMessage, hideMessage, fetchMessage, fetchMessages, fetchMessagesByIds, fetchReactions, insertMessage, reactToMessage, uploadChatMedia } from '../src/lib/api/messages'
 
 // channel.handlers order is the order useMessages registers them
-const [ON_INSERT, ON_UPDATE, ON_TYPING, ON_HIDDEN, ON_REACTION_INSERT, ON_REACTION_UPDATE] = [0, 1, 2, 3, 4, 5]
+const [ON_INSERT, ON_UPDATE, ON_TYPING, ON_HIDDEN, ON_REACTION_INSERT, ON_REACTION_UPDATE, ON_CLEARED] = [0, 1, 2, 3, 4, 5, 6]
 
 const ME = 'me'
 const FRIEND = 'friend'
@@ -324,6 +325,97 @@ describe('delete for me', () => {
     expect(result.current.messages).toHaveLength(2)
     act(() => channel.handlers[ON_HIDDEN]({ new: { message_id: 'b', user_id: ME } }))
     expect(result.current.messages.map((m) => m.id)).toEqual(['a'])
+  })
+})
+
+describe('clear chat', () => {
+  const at = (sec, frac = '') => `2026-01-01T10:00:${String(sec).padStart(2, '0')}${frac}+00:00`
+  const three = () => [row('a', { created_at: at(1) }), row('b', { created_at: at(2), sender_id: ME }), row('c', { created_at: at(3) })]
+  const CUT = at(10, '.123456')
+
+  it('empties the screen before the server is even asked, then tells the server', async () => {
+    const { result } = await setup(three())
+    let onScreenWhenAsked
+    clearChat.mockImplementationOnce(async () => { onScreenWhenAsked = result.current.messages.map((m) => m.id); return CUT })
+    await act(async () => { await result.current.clearChat() })
+    expect(onScreenWhenAsked).toEqual([]) // the DOM was already empty when the request went out
+    expect(clearChat).toHaveBeenCalledWith(CONV)
+    expect(result.current.messages).toEqual([])
+    expect(result.current.hasMore).toBe(false) // nothing older to load either
+  })
+
+  it('keeps a message that is still sending (the server decides about it) and drops failed ones', async () => {
+    const { result } = await setup(three())
+    const sending = deferred()
+    insertMessage.mockRejectedValueOnce(new Error('offline')).mockReturnValueOnce(sending.promise)
+    await act(async () => { result.current.sendText('never sent') })
+    act(() => { result.current.sendText('on its way') })
+    expect(result.current.messages.map((m) => m.content)).toEqual(['a', 'b', 'c', 'never sent', 'on its way'])
+
+    clearChat.mockResolvedValueOnce(CUT)
+    await act(async () => { await result.current.clearChat() })
+    expect(result.current.messages.map((m) => m.content)).toEqual(['on its way'])
+    await act(async () => { sending.resolve(row('uuid-2', { sender_id: ME, content: 'on its way', created_at: at(11) })) })
+    expect(result.current.messages.map((m) => [m.content, Boolean(m.pending)])).toEqual([['on its way', false]])
+  })
+
+  it('also drops a message that reached us meanwhile but was sent before the clear', async () => {
+    const { result } = await setup(three())
+    const server = deferred()
+    clearChat.mockReturnValueOnce(server.promise)
+    let done
+    act(() => { done = result.current.clearChat() })
+    act(() => channel.handlers[ON_INSERT]({ new: row('late', { created_at: at(10, '.123455') }) }))
+    expect(result.current.messages.map((m) => m.id)).toEqual(['late']) // not known to be cleared yet
+    await act(async () => { server.resolve(CUT); await done })
+    expect(result.current.messages).toEqual([])
+  })
+
+  it('shows what is sent after the clear, and nothing from before comes back (realtime, catch-up, load earlier)', async () => {
+    const { result } = await setup(three())
+    clearChat.mockResolvedValueOnce(CUT)
+    await act(async () => { await result.current.clearChat() })
+
+    act(() => channel.handlers[ON_UPDATE]({ new: row('a', { created_at: at(1), read_at: at(20) }) })) // a receipt for an old one
+    act(() => channel.handlers[ON_INSERT]({ new: row('new', { created_at: at(10, '.123457') }) }))
+    expect(result.current.messages.map((m) => m.id)).toEqual(['new'])
+
+    fetchMessages.mockResolvedValueOnce({ messages: [...three(), row('new', { created_at: at(10, '.123457') })], hasMore: false })
+    await act(async () => { channel.subscribeCb('SUBSCRIBED') })
+    expect(result.current.messages.map((m) => m.id)).toEqual(['new'])
+  })
+
+  it('brings everything back if the server refuses, and says why', async () => {
+    fetchMessages.mockResolvedValueOnce({ messages: three(), hasMore: true })
+    const { result } = renderHook(() => useMessages(CONV, ME))
+    await waitFor(() => expect(result.current.status).toBe('ready'))
+    clearChat.mockRejectedValueOnce(new Error("Couldn't clear the chat."))
+    await act(async () => { await expect(result.current.clearChat()).rejects.toThrow("Couldn't clear the chat.") })
+    expect(result.current.messages.map((m) => m.id)).toEqual(['a', 'b', 'c'])
+    expect(result.current.hasMore).toBe(true)
+    // and nothing is treated as cleared any more: live updates apply again
+    act(() => channel.handlers[ON_UPDATE]({ new: row('a', { created_at: at(1), content: 'edited' }) }))
+    expect(result.current.messages[0].content).toBe('edited')
+  })
+
+  it('replies to a cleared message say it is unavailable', async () => {
+    fetchMessagesByIds.mockResolvedValueOnce([row('old1', { created_at: at(0) })])
+    const { result } = await setup([row('r1', { reply_to_id: 'old1', created_at: at(1) })])
+    await waitFor(() => expect(result.current.originals.get('old1')).toBeTruthy())
+    clearChat.mockResolvedValueOnce(CUT)
+    await act(async () => { await result.current.clearChat() })
+    expect(result.current.originals.get('old1')).toBeNull()
+  })
+
+  it('a clear from another tab or device of mine empties the chat here too; nobody else\'s does', async () => {
+    const { result } = await setup(three())
+    act(() => channel.handlers[ON_CLEARED]({ new: { conversation_id: CONV, user_id: FRIEND, cleared_at: CUT } }))
+    expect(result.current.messages).toHaveLength(3)
+    act(() => channel.handlers[ON_CLEARED]({ new: { conversation_id: CONV, user_id: ME, cleared_at: at(2) } }))
+    expect(result.current.messages.map((m) => m.id)).toEqual(['c']) // sent after that cut-off
+    act(() => channel.handlers[ON_CLEARED]({ new: { conversation_id: CONV, user_id: ME, cleared_at: at(1) } })) // an older one changes nothing
+    expect(result.current.messages.map((m) => m.id)).toEqual(['c'])
+    expect(clearChat).not.toHaveBeenCalled()
   })
 })
 

@@ -104,6 +104,16 @@ export async function hideMessage(id) {
   if (error) throw new Error(friendlyError(error, "Couldn't delete the message."))
 }
 
+/**
+ * Clear chat: hide every message so far from me only (the other person keeps them). Nothing is
+ * deleted, so a developer can roll it back. Returns my new cut-off (a server timestamp).
+ */
+export async function clearChat(conversationId) {
+  const { data, error } = await supabase.rpc('clear_conversation', { p_conversation_id: conversationId })
+  if (error) throw new Error(friendlyError(error, "Couldn't clear the chat."))
+  return data
+}
+
 /** Delete for everyone, then remove the photo/voice file if there was one. */
 export async function deleteMessage(id) {
   const { data: path, error } = await supabase.rpc('delete_message', { p_message_id: id })
