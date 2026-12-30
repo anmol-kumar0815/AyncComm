@@ -1,18 +1,25 @@
+import { useRef } from 'react'
 import { Route, Routes, useMatch } from 'react-router-dom'
 import { MessageCircle } from 'lucide-react'
 import ChatListPane from './chat/ChatListPane'
 import ChatView from './chat/ChatView'
+import { useVisualViewport } from '../hooks/useVisualViewport'
 import { cn } from '../lib/utils'
 
 /**
  * Phones: one pane at a time (list, or the open chat with a back button).
  * Desktop: list on the left, conversation on the right, like WhatsApp Web.
  * The list stays mounted so its scroll position and search survive opening a chat.
+ *
+ * The whole app is pinned to the visible part of the screen, so the phone keyboard shrinks it
+ * instead of pushing the chat header off the top (see useVisualViewport).
  */
 export default function MainLayout({ user, profile, onProfileChanged }) {
   const inChat = Boolean(useMatch('/chat/:friendId'))
+  const shell = useRef(null)
+  useVisualViewport(shell)
   return (
-    <div className="flex h-dvh overflow-hidden bg-white">
+    <div ref={shell} className="fixed inset-x-0 top-0 flex h-dvh overflow-hidden bg-white">
       <aside className={cn('h-full w-full flex-col border-r border-gray-200 md:flex md:w-[380px] md:shrink-0', inChat ? 'hidden' : 'flex')}>
         <ChatListPane user={user} profile={profile} onProfileChanged={onProfileChanged} />
       </aside>

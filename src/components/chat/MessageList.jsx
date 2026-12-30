@@ -109,7 +109,8 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={listRef} onScroll={onScroll} className="h-full overflow-y-auto overflow-x-hidden scrollbar-thin px-3 py-4 md:px-6" role="log" aria-live="polite" aria-label={`Conversation with ${friendName}`}>
+      {/* overscroll-contain: reaching the top or bottom of the chat mustn't start dragging the whole page around (iOS, keyboard up) */}
+      <div ref={listRef} onScroll={onScroll} className="h-full overflow-y-auto overflow-x-hidden overscroll-contain scrollbar-thin px-3 py-4 md:px-6" role="log" aria-live="polite" aria-label={`Conversation with ${friendName}`}>
         {status === 'loading' && <div className="flex justify-center py-10"><Spinner className="h-6 w-6" label="Loading messages" /></div>}
 
         {status === 'error' && (
