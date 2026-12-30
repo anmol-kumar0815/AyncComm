@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Check, ImagePlus, Mic, Pencil, Send, Smile, Keyboard, X } from 'lucide-react'
 import { Button } from '../ui/button'
 import { cn } from '../../lib/utils'
@@ -13,6 +13,7 @@ const drafts = new Map() // conversationId -> unsent text, so switching chats do
 const MAX_HEIGHT = 140
 const TYPING_RESEND_MS = 3000 // while someone keeps typing, tell the other side at most this often
 const isTouchDevice = () => window.matchMedia?.('(pointer: coarse)').matches
+const countLines = (text) => text.split('\n').length
 
 /**
  * `editing` ({ id, content }) switches the box into "edit this message" mode: pre-filled, Enter saves,
@@ -52,10 +53,26 @@ export default function Composer({ conversationId, disabled, onSendText, onPickI
   }, [conversationId, isEditing])
 
   // Grow with the content up to ~5 lines, then scroll.
-  useEffect(() => {
+  // Measuring the box means collapsing it ('auto') and laying it out again, and that lays out the
+  // whole chat above it as well. Doing that on every keystroke made typing lag on phones. So the box
+  // is only collapsed when it may need to get shorter (text removed while it's taller than one line).
+  // Growing needs no collapse: scrollHeight already says how tall the text is.
+  const last = useRef({ length: 0, lines: 0 }) // the text the box was last sized for
+  useLayoutEffect(() => {
     const el = areaRef.current
     if (!el) return
-    el.style.height = 'auto'
+    const lines = countLines(text)
+    const shrank = text.length < last.current.length || lines < last.current.lines
+    last.current = { length: text.length, lines }
+    const height = parseFloat(el.style.height) || 0 // 0 = one line, its natural size
+    if (shrank) {
+      if (!height) return // already one line
+      if (height >= MAX_HEIGHT && el.scrollHeight > MAX_HEIGHT) return // still more than fits
+      el.style.height = '' // back to one line, to measure from there
+      if (el.scrollHeight <= el.clientHeight) return // and one line is enough again
+    } else if (height >= MAX_HEIGHT || el.scrollHeight <= el.clientHeight) {
+      return // already as tall as it gets, or still fits
+    }
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT)}px`
   }, [text])
 
