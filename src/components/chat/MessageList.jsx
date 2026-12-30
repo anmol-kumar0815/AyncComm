@@ -4,7 +4,7 @@ import MessageBubble from './MessageBubble'
 import TypingIndicator from './TypingIndicator'
 import { Button } from '../ui/button'
 import { Spinner } from '../ui/spinner'
-import { buildTimeline } from '../../lib/messages'
+import { buildTimeline, windowStart } from '../../lib/messages'
 import { formatDayLabel, quoteSummary } from '../../lib/format'
 import { summarizeReactions } from '../../lib/reactions'
 
@@ -12,6 +12,15 @@ const NEAR_BOTTOM_PX = 160
 const FLASH_MS = 1600
 const EMPTY = new Map()
 const NO_QUOTE = { quote: null, onJumpToQuote: undefined }
+// Every bubble on the page makes typing slower in Safari (each keystroke costs layout and paint time
+// in proportion to them), and a long session keeps adding bubbles. So at the bottom of a long chat
+// only the newest ones stay on the page; scrolling up brings the older loaded ones straight back.
+const WINDOW = 50 // messages kept on the page at the bottom of a long chat
+const SLACK = 30 // how far past WINDOW it may grow before being trimmed back (in one go, not per message)
+const REVEAL_PX = 300 // this close to the top, the next older loaded messages come back
+const JUMP_CONTEXT = 10 // messages shown above a quoted one brought back to jump to it
+const windowFrom = (m) => ({ id: m.id, at: m.created_at })
+const rowIn = (list, id) => list?.querySelector(`[data-message-id="${id}"]`)
 
 /**
  * From useMessages: `originals` = quoted messages that aren't in `messages` (older than the loaded
@@ -25,30 +34,40 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
   const [flashId, setFlashId] = useState(null) // the original a reply's quote was just tapped on
   const flashTimer = useRef(null)
   const stickToBottom = useRef(true) // was the reader at the bottom before the last resize/scroll?
-  const timeline = useMemo(() => buildTimeline(messages), [messages])
+  const lastTop = useRef(0) // scrollTop as of the last scroll: taking messages away above may already have clamped the live one
+  // The messages on the page: all loaded ones from `from` (the oldest shown, null = all) on.
+  const [from, setFrom] = useState(null)
+  const start = useMemo(() => windowStart(messages, from), [messages, from])
+  const shown = useMemo(() => (start > 0 ? messages.slice(start) : messages), [messages, start])
+  const messagesNow = useRef(messages)
+  useEffect(() => { messagesNow.current = messages })
+  const timeline = useMemo(() => buildTimeline(shown), [shown])
   const byId = useMemo(() => new Map(messages.map((x) => [x.id, x])), [messages])
 
-  // Scroll management: stick to the bottom for new messages (unless the reader
-  // scrolled up), and keep the viewport still when older messages are prepended.
+  // Scroll management: stick to the bottom for new messages (unless the reader scrolled up), and
+  // keep the viewport still when messages above it come or go (an older page, or the window moving).
   useLayoutEffect(() => {
     const el = listRef.current
     if (!el) return
     const prev = snapshot.current
-    const first = messages[0]?.id ?? null
-    const last = messages.at(-1)?.id ?? null
+    const first = shown[0]?.id ?? null
+    const last = shown.at(-1)?.id ?? null
 
     if (prev.lastId === null && last) {
       el.scrollTop = el.scrollHeight // first paint of a conversation: jump to the latest
     } else if (first !== prev.firstId && last === prev.lastId) {
-      el.scrollTop += el.scrollHeight - prev.scrollHeight // older page prepended
+      // older messages added or taken away above: move by as much, so what's on screen stays put
+      const delta = el.scrollHeight - prev.scrollHeight
+      el.scrollTop = (delta < 0 ? lastTop.current : el.scrollTop) + delta
     } else if (last && last !== prev.lastId) { // (last is null when the list was just emptied, e.g. "delete for me" on the only message)
-      const mine = messages.at(-1).sender_id === meId
+      const mine = shown.at(-1).sender_id === meId
       const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
       if (mine || nearBottom) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
       else setUnseen((n) => n + 1)
     }
     snapshot.current = { firstId: first, lastId: last, scrollHeight: el.scrollHeight }
-  }, [messages, meId])
+    lastTop.current = el.scrollTop
+  }, [shown, meId])
 
   // When the list gets shorter (emoji panel opens, phone keyboard appears) keep the latest
   // messages visible instead of leaving them hidden below the fold.
@@ -77,16 +96,33 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
     if (typingShown && el && stickToBottom.current) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [typingShown])
 
-  // Tapping a quote: bring the original into view and flash it, like WhatsApp.
-  const jumpTo = useCallback((id) => {
-    const el = listRef.current?.querySelector(`[data-message-id="${id}"]`)
-    if (!el) return
+  // Tapping a quote: bring the original into view and flash it, like WhatsApp. If it's loaded but
+  // not on the page (above the window), it's put back first and the jump happens once it's there.
+  const pendingJump = useRef(null)
+  const flash = useCallback((el, id) => {
     const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     el.scrollIntoView?.({ block: 'center', behavior: smooth ? 'smooth' : 'auto' })
     setFlashId(id)
     clearTimeout(flashTimer.current)
     flashTimer.current = setTimeout(() => setFlashId(null), FLASH_MS)
   }, [])
+  const jumpTo = useCallback((id) => {
+    const el = rowIn(listRef.current, id)
+    if (el) { flash(el, id); return }
+    const all = messagesNow.current
+    const i = all.findIndex((m) => m.id === id)
+    if (i < 0) return
+    pendingJump.current = id
+    const s = Math.max(0, i - JUMP_CONTEXT)
+    setFrom(s > 0 ? windowFrom(all[s]) : null)
+  }, [flash])
+  useLayoutEffect(() => {
+    const id = pendingJump.current
+    const el = id && rowIn(listRef.current, id)
+    if (!el) return
+    pendingJump.current = null
+    flash(el, id)
+  }, [shown, flash])
 
   // Bubbles are memoized, so everything handed to them must keep its identity until what it shows
   // changes. Otherwise every bubble in the chat redraws whenever anything at all changes: their
@@ -105,8 +141,17 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
 
   const onScroll = () => {
     const el = listRef.current
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX
-    if (unseen && el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX) setUnseen(0)
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    lastTop.current = el.scrollTop
+    stickToBottom.current = gap < NEAR_BOTTOM_PX
+    if (unseen && gap < NEAR_BOTTOM_PX) setUnseen(0)
+    // Right at the bottom (a scroll there has finished): drop what has piled up far above.
+    if (gap < 2 && shown.length > WINDOW + SLACK) setFrom(windowFrom(messages[messages.length - WINDOW]))
+    // Near the top of what's on the page: bring the next older loaded messages back.
+    else if (start > 0 && el.scrollTop < REVEAL_PX) {
+      const s = Math.max(0, start - WINDOW)
+      setFrom(s > 0 ? windowFrom(messages[s]) : null)
+    }
   }
   const jumpToLatest = () => {
     listRef.current.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' })
@@ -126,7 +171,7 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
           </div>
         )}
 
-        {status === 'ready' && hasMore && (
+        {status === 'ready' && hasMore && start === 0 && (
           <div className="mb-3 flex justify-center">
             <Button variant="secondary" size="sm" onClick={onLoadEarlier} disabled={loadingMore}>
               {loadingMore ? <Spinner className="h-4 w-4" /> : 'Load earlier messages'}
@@ -167,7 +212,7 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
           ),
         )}
 
-        {typingShown && <TypingIndicator startsRun={!messages.length || messages.at(-1).sender_id === meId} />}
+        {typingShown && <TypingIndicator startsRun={!shown.length || shown.at(-1).sender_id === meId} />}
       </div>
 
       {unseen > 0 && (

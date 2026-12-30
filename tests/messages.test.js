@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mergeMessages, buildTimeline, mergeCatchUp, micros, isClearedBy } from '../src/lib/messages.js'
+import { mergeMessages, buildTimeline, mergeCatchUp, micros, isClearedBy, windowStart } from '../src/lib/messages.js'
 
 const msg = (id, iso, sender = 'a', extra = {}) => ({ id, created_at: iso, sender_id: sender, content: id, ...extra })
 
@@ -103,5 +103,26 @@ describe('micros / isClearedBy (clear chat cut-off)', () => {
     expect(isClearedBy(msg('d', '2026-12-24T09:00:00Z', 'a', { pending: true }), cut)).toBe(false)
     expect(isClearedBy(msg('e', '2026-12-24T09:00:00Z', 'a', { failed: true }), cut)).toBe(false)
     expect(isClearedBy(msg('f', '2026-12-24T09:00:00Z'), null)).toBe(false) // never cleared
+  })
+})
+
+describe('windowStart (which loaded messages are on the page)', () => {
+  const at = (min) => `2026-12-30T10:${String(min).padStart(2, '0')}:00.000000+00:00`
+  const list = ['a', 'b', 'c', 'd'].map((id, i) => ({ id, created_at: at(i * 10) }))
+
+  it('shows all of them when nothing was cut', () => {
+    expect(windowStart(list, null)).toBe(0)
+  })
+
+  it('starts at the oldest message shown', () => {
+    expect(windowStart(list, { id: 'c', at: at(20) })).toBe(2)
+  })
+
+  it('starts at the next one sent if that message is gone (deleted for me, cleared)', () => {
+    expect(windowStart(list, { id: 'gone', at: at(15) })).toBe(2)
+  })
+
+  it('shows all of them if everything from there on is gone', () => {
+    expect(windowStart(list, { id: 'gone', at: at(59) })).toBe(0)
   })
 })

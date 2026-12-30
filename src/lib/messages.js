@@ -96,3 +96,18 @@ export function isClearedBy(message, cut) {
   if (cut == null || message.pending || message.failed) return false
   return micros(message.created_at) <= micros(cut)
 }
+
+/**
+ * Long chats keep only the newest messages on the page (see MessageList), because every bubble on
+ * the page makes typing slower in Safari. `from` ({ id, at }: the oldest message shown, null = all of
+ * them) gives the index of the first message to show. If that message is gone (deleted for me,
+ * cleared), it's the first one sent at or after it; if there's none, all of them.
+ */
+export function windowStart(messages, from) {
+  if (!from) return 0
+  const i = messages.findIndex((m) => m.id === from.id)
+  if (i >= 0) return i
+  const at = micros(from.at)
+  const j = messages.findIndex((m) => micros(m.created_at) >= at)
+  return Math.max(0, j)
+}
