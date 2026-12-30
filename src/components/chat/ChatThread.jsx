@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ImagePlus } from 'lucide-react'
 import MessageList from './MessageList'
 import Composer from './Composer'
@@ -53,7 +53,8 @@ export default function ChatThread({ conversationId, meId, friend }) {
   const replyTo = replyMessage ? { id: replyMessage.id, quote: quoteSummary(replyMessage, { meId, friendName: friend.name }) } : null
 
   // One thing at a time in the message box: replying and editing replace each other.
-  const startReply = (id) => { setEditingId(null); setReplyId(id) }
+  // (stable, like the handlers below: they go to every message bubble, which only redraws when its props change)
+  const startReply = useCallback((id) => { setEditingId(null); setReplyId(id) }, [])
   const startEdit = (id) => { setReplyId(null); setEditingId(id) }
   // Whatever is sent next (text, photo or voice note) is the reply; after that the box is back to normal.
   const takeReply = () => {
@@ -73,6 +74,8 @@ export default function ChatThread({ conversationId, meId, friend }) {
       .then(() => navigator.clipboard.writeText(text))
       .then(() => toast.show('Copied', 'success'), () => toast.show("Couldn't copy the message."))
   }
+  const openActions = useCallback((id) => setActions({ id, view: 'menu' }), [])
+  const openReactions = useCallback((id) => setActions({ id, view: 'reactions' }), [])
   const removeForEveryone = (id) => m.deleteMessage(id).catch((e) => toast.show(e.message))
   // The chat-list preview/unread count may have been showing the message we just removed.
   const removeForMe = (id) => m.hideMessage(id).then(() => refresh()).catch((e) => toast.show(e.message))
@@ -120,10 +123,10 @@ export default function ChatThread({ conversationId, meId, friend }) {
         onRetry={m.retry}
         onDiscard={m.discard}
         onOpenImage={setLightbox}
-        onOpenActions={(id) => setActions({ id, view: 'menu' })}
+        onOpenActions={openActions}
         onReply={startReply}
         reactions={m.reactions}
-        onOpenReactions={(id) => setActions({ id, view: 'reactions' })}
+        onOpenReactions={openReactions}
         friendTyping={m.friendTyping}
       />
       <Composer

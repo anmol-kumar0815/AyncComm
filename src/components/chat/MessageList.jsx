@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown } from 'lucide-react'
 import MessageBubble from './MessageBubble'
 import TypingIndicator from './TypingIndicator'
@@ -11,6 +11,7 @@ import { summarizeReactions } from '../../lib/reactions'
 const NEAR_BOTTOM_PX = 160
 const FLASH_MS = 1600
 const EMPTY = new Map()
+const NO_QUOTE = { quote: null, onJumpToQuote: undefined }
 
 /**
  * From useMessages: `originals` = quoted messages that aren't in `messages` (older than the loaded
@@ -77,7 +78,7 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
   }, [typingShown])
 
   // Tapping a quote: bring the original into view and flash it, like WhatsApp.
-  const jumpTo = (id) => {
+  const jumpTo = useCallback((id) => {
     const el = listRef.current?.querySelector(`[data-message-id="${id}"]`)
     if (!el) return
     const smooth = !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
@@ -85,15 +86,20 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
     setFlashId(id)
     clearTimeout(flashTimer.current)
     flashTimer.current = setTimeout(() => setFlashId(null), FLASH_MS)
-  }
+  }, [])
+
+  // Bubbles are memoized, so everything handed to them must keep its identity until what it shows
+  // changes. Otherwise every bubble in the chat redraws whenever anything at all changes: their
+  // "typing…" coming and going, someone's online status, a new message.
+  const parts = useMemo(() => bubbleParts({ meId, friendName }), [meId, friendName])
 
   const quoteFor = (message) => {
     const id = message.reply_to_id
-    if (!id) return { quote: null, onJumpToQuote: undefined }
+    if (!id) return NO_QUOTE
     const original = byId.get(id) ?? originals.get(id) // undefined: still being fetched
     return {
-      quote: quoteSummary(original, { meId, friendName }),
-      onJumpToQuote: byId.has(id) ? () => jumpTo(id) : undefined, // only what's loaded can be scrolled to
+      quote: parts.quote(original),
+      onJumpToQuote: byId.has(id) ? jumpTo : undefined, // only what's loaded can be scrolled to
     }
   }
 
@@ -153,7 +159,7 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
               onOpenImage={onOpenImage}
               onOpenActions={onOpenActions}
               onReply={onReply}
-              reactions={summarizeReactions(reactions.get(item.message.id), { meId, friendName })}
+              reactions={parts.reactions(reactions.get(item.message.id))}
               onOpenReactions={onOpenReactions}
               highlighted={flashId === item.message.id}
               {...quoteFor(item.message)}
@@ -175,4 +181,30 @@ export default function MessageList({ messages, originals = EMPTY, reactions = E
       )}
     </div>
   )
+}
+
+/**
+ * What the bubbles get, made once per thing it's made from: a quote per quoted row and a reactions
+ * summary per message's reactions. (Rows and reaction entries are replaced when they change, never
+ * edited in place, so an unchanged one is the same object.)
+ */
+function bubbleParts({ meId, friendName }) {
+  const people = { meId, friendName }
+  const quotes = new WeakMap()
+  const loading = quoteSummary(undefined, people)
+  const unavailable = quoteSummary(null, people)
+  const summaries = new WeakMap()
+  return {
+    quote(original) {
+      if (original === undefined) return loading
+      if (original === null) return unavailable
+      if (!quotes.has(original)) quotes.set(original, quoteSummary(original, people))
+      return quotes.get(original)
+    },
+    reactions(byUser) {
+      if (!byUser) return null
+      if (!summaries.has(byUser)) summaries.set(byUser, summarizeReactions(byUser, people))
+      return summaries.get(byUser)
+    },
+  }
 }

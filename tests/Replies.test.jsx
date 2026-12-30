@@ -131,7 +131,7 @@ describe('a reply shows the message it quotes', () => {
     const onJumpToQuote = vi.fn()
     bubble({ reply_to_id: 'q' }, { quote: quote(), onJumpToQuote })
     await userEvent.setup().click(screen.getByRole('button', { name: /In reply to Alice: lunch at 1\?/ }))
-    expect(onJumpToQuote).toHaveBeenCalled()
+    expect(onJumpToQuote).toHaveBeenCalledWith('q')
   })
 
   it('a quote with nowhere to go is not a button', () => {

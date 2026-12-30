@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import { Ban, ChevronDown, Reply, SmilePlus } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { formatClock, isBigEmoji } from '../../lib/format'
@@ -9,14 +10,17 @@ import QuotedMessage from './QuotedMessage'
 import Ticks from './Ticks'
 
 /**
- * One message. `quote` (from quoteSummary) is the message this one replies to; `onJumpToQuote`
+ * One message. `quote` (from quoteSummary) is the message this one replies to; `onJumpToQuote(id)`
  * scrolls to it when it's loaded. `reactions` (from summarizeReactions) shows as a pill under the
  * bubble; tapping it calls `onOpenReactions`. `highlighted` flashes the row after jumping to it.
  *
  * Touch screens: swipe right calls `onReply`, a long press opens the options (`onOpenActions`).
  * With a mouse, hovering shows a React button and the options arrow instead.
+ *
+ * Memoized: a chat shows many of these, and they only need to redraw when their own props change
+ * (MessageList and ChatThread keep the props' identities stable for that).
  */
-export default function MessageBubble({ message, mine, startsRun, endsRun, onRetry, onDiscard, onOpenImage, onOpenActions, onReply, quote = null, onJumpToQuote, reactions = null, onOpenReactions, highlighted = false }) {
+function MessageBubble({ message, mine, startsRun, endsRun, onRetry, onDiscard, onOpenImage, onOpenActions, onReply, quote = null, onJumpToQuote, reactions = null, onOpenReactions, highlighted = false }) {
   const deleted = Boolean(message.deleted_at)
   const isText = message.media_type === 'text'
   const showQuote = Boolean(quote) && !deleted
@@ -82,7 +86,7 @@ export default function MessageBubble({ message, mine, startsRun, endsRun, onRet
                 <QuotedMessage
                   quote={quote}
                   onBlue={mine}
-                  onClick={onJumpToQuote}
+                  onClick={onJumpToQuote && (() => onJumpToQuote(message.reply_to_id))}
                   // under a photo or voice note the quote takes the media's width instead of widening the bubble
                   className={isText ? 'mb-1' : 'mb-1.5 w-0 min-w-full'}
                 />
@@ -149,3 +153,5 @@ export default function MessageBubble({ message, mine, startsRun, endsRun, onRet
     </div>
   )
 }
+
+export default memo(MessageBubble)
